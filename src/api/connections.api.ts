@@ -30,6 +30,14 @@ export async function listConnections(): Promise<ConnectionItem[]> {
   return res.data.connections ?? [];
 }
 
+export async function listConnectionsPage(cursorId: number | null, unstartedOnly = false) {
+  const { data } = await api.get<{ connections: ConnectionItem[]; nextCursorId: number | null }>(
+    "/connections",
+    { params: { limit: 20, cursorId: cursorId ?? undefined, unstarted: unstartedOnly ? "1" : undefined } }
+  );
+  return data;
+}
+
 export async function getConnectionRequestCount(): Promise<number> {
   const res = await api.get<{ ok: true; count: number }>("/connections/requests/count");
   return res.data.count ?? 0;

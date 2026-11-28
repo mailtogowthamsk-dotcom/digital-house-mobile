@@ -18,18 +18,22 @@ function toLastMessage(m: Pick<MessageItem, "id" | "senderId" | "recipientId" | 
 export function patchThreadsFromMessage(
   threads: Thread[],
   m: Pick<MessageItem, "id" | "senderId" | "recipientId" | "body" | "createdAt" | "deliveredAt" | "readAt">,
-  meId: number
+  meId: number,
+  unstartedThread?: Thread
 ): { threads: Thread[]; needsFullReload: boolean } {
   const myId = Number(meId);
   const senderId = Number(m.senderId);
   const recipientId = Number(m.recipientId);
   const otherUserId = senderId === myId ? recipientId : senderId;
   const idx = threads.findIndex((t) => Number(t.otherUser.id) === otherUserId);
-  if (idx < 0) {
+  const prev = threads[idx] ?? unstartedThread;
+  if (!prev || prev.otherUser.id !== otherUserId) {
     return { threads, needsFullReload: true };
   }
+  if (prev.lastMessage && prev.lastMessage.id > Number(m.id)) {
+    return { threads, needsFullReload: false };
+  }
 
-  const prev = threads[idx];
   const lastMessage = toLastMessage({ ...m, id: Number(m.id), senderId, recipientId });
   const isDuplicate = prev.lastMessage?.id === Number(m.id);
   const isIncoming = recipientId === myId && senderId !== myId;

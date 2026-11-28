@@ -6,6 +6,8 @@ import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-
 import { useTheme } from "../../theme/ThemeContext";
 import { getImageUrl } from "../../api/client";
 import { hapticSendMessage } from "../../utils/chatHaptics";
+import { useConnectedMembers } from "../../hooks/useConnectedMembers";
+import { useNotifications } from "../../context/NotificationContext";
 import { useAuth } from "../../context/AuthContext";
 import {
   deleteMessage,
@@ -67,6 +69,7 @@ export function MessagesHubScreen() {
   const layout = useChatLayout();
   const { colors } = useTheme();
   const { user: authUser } = useAuth();
+  const { refreshUnreadMessages } = useNotifications();
 
   const [meId, setMeId] = useState<number | null>(() => authUser?.id ?? null);
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -76,8 +79,27 @@ export function MessagesHubScreen() {
   const [blockedMembers, setBlockedMembers] = useState<BlockedMember[]>([]);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
+  const [loadMoreThreadsError, setLoadMoreThreadsError] = useState(false);
   const [threadsError, setThreadsError] = useState<string | null>(null);
   const [threadsNextCursor, setThreadsNextCursor] = useState<number | null>(null);
+  const [newChatsOpened, setNewChatsOpened] = useState(false);
+  const recentChatsLoaded = folder === "inbox" && !loadingThreads && !threadsError && threadsNextCursor == null;
+  const showUnstarted = recentChatsLoaded && newChatsOpened;
+  const unstarted = useConnectedMembers(showUnstarted, true);
+  const unstartedThreads = useMemo<Thread[]>(() => unstarted.members.map(({ user }) => ({
+    otherUser: {
+      id: user.id,
+      name: user.fullName,
+      profileImage: user.profileImage,
+      online: !isPresenceHidden(user.id) && isUserOnlineCached(user.id)
+    },
+    lastMessage: null,
+    unreadCount: 0
+  })), [unstarted.members]);
+  const unstartedThreadsRef = useRef(unstartedThreads);
+  unstartedThreadsRef.current = unstartedThreads;
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
   const [selectedUser, setSelectedUser] = useState<SelectedChat | null>(null);
   const [selectedThreadUserId, setSelectedThreadUserId] = useState<number | null>(null);
   const [messages, setMessages] = useState<MessageItem[]>([]);
@@ -152,6 +174,7 @@ export function MessagesHubScreen() {
   const meIdRef = useRef<number | null>(null);
   meIdRef.current = meId;
 
+  const chatSelectionRequest = useRef(0);
   const threadsLoadGenRef = useRef(0);
   const threadsLoadMoreRef = useRef(false);
   const threadsNextCursorRef = useRef<number | null>(null);
@@ -199,6 +222,7 @@ export function MessagesHubScreen() {
     const gen = soft ? threadsLoadGenRef.current : ++threadsLoadGenRef.current;
     threadsLoadMoreRef.current = false;
     setThreadsError(null);
+    setLoadMoreThreadsError(false);
     if (!soft) setLoadingThreads(true);
     try {
       if (folderToLoad === "blocked") {
@@ -247,6 +271,7 @@ export function MessagesHubScreen() {
     if (cursor == null || threadsLoadMoreRef.current || loadingThreads) return;
     threadsLoadMoreRef.current = true;
     setLoadingMoreThreads(true);
+    setLoadMoreThreadsError(false);
     const gen = threadsLoadGenRef.current;
     try {
       const page =
@@ -255,9 +280,10 @@ export function MessagesHubScreen() {
           : await listThreads({ cursorId: cursor });
       if (gen !== threadsLoadGenRef.current) return;
       setThreads((prev) => applyPresence(mergeById(prev, page.threads, (t) => t.otherUser.id)));
+      threadsNextCursorRef.current = page.nextCursorId;
       setThreadsNextCursor(page.nextCursorId);
     } catch {
-      /* keep current list */
+      if (gen === threadsLoadGenRef.current) setLoadMoreThreadsError(true);
     } finally {
       if (gen === threadsLoadGenRef.current) {
         threadsLoadMoreRef.current = false;
@@ -289,6 +315,9 @@ export function MessagesHubScreen() {
   );
   const onFolderChange = useCallback(
     (next: MessagesFolder) => {
+      if (next === folderRef.current) return;
+      chatSelectionRequest.current += 1;
+      folderRef.current = next;
       setFolder(next);
       setSelectedUser(null);
       setSelectedThreadUserId(null);
@@ -300,6 +329,8 @@ export function MessagesHubScreen() {
   useEffect(() => {
     const requested = route.params?.folder;
     if (!requested || requested === folderRef.current) return;
+    chatSelectionRequest.current += 1;
+    folderRef.current = requested;
     setFolder(requested);
     setSelectedUser(null);
     setSelectedThreadUserId(null);
@@ -340,9 +371,20 @@ export function MessagesHubScreen() {
     void loadThreads(undefined, { soft: true });
   });
 
+  const markThreadRead = useCallback((otherUserId: number) => {
+    setThreads((prev) => clearThreadUnread(prev, otherUserId));
+    const sock = getSocketInstance();
+    if (sock?.connected) {
+      sock.emit("message:read", { withUserId: otherUserId }, (response: { ok: boolean }) => {
+        if (response.ok) void refreshUnreadMessages();
+      });
+      return;
+    }
+    void markRead(otherUserId).then(refreshUnreadMessages).catch(() => {});
+  }, [refreshUnreadMessages]);
+
   const openThread = useCallback(
-    async (t: Thread) => {
-      const other = t.otherUser;
+    async (other: Thread["otherUser"], thread?: Pick<Thread, "muted" | "archived" | "left">) => {
       const chatUser: SelectedChat = {
         id: other.id,
         fullName: other.name,
@@ -356,13 +398,14 @@ export function MessagesHubScreen() {
           name: other.name,
           profileImage: other.profileImage ?? null,
           online: other.online,
-          muted: !!t.muted,
-          archived: !!t.archived,
-          left: !!t.left
+          muted: thread?.muted,
+          archived: thread?.archived,
+          left: thread?.left
         });
         return;
       }
 
+      const request = ++chatSelectionRequest.current;
       setSelectedUser(chatUser);
       setSelectedThreadUserId(other.id);
       setLoadingChat(true);
@@ -376,6 +419,7 @@ export function MessagesHubScreen() {
 
       try {
         const access = await getMessageAccess(other.id);
+        if (request !== chatSelectionRequest.current) return;
         setChatAccess(access);
         if (!access.canViewHistory) {
           setChatError(access.message ?? "You cannot view this conversation.");
@@ -383,6 +427,7 @@ export function MessagesHubScreen() {
         }
 
         const hist = await getHistory(other.id, HISTORY_LIMIT);
+        if (request !== chatSelectionRequest.current) return;
         setHistoryNextCursor(hist.nextCursorId);
         setMessages((prev) =>
           mergeChatMessages(prev, hist.messages, {
@@ -395,20 +440,16 @@ export function MessagesHubScreen() {
         if (ackAs != null) {
           void ackUndeliveredMessages(hist.messages, ackAs);
         }
-        setThreads((prev) => clearThreadUnread(prev, other.id));
-        const sock = getSocketInstance();
-        if (sock?.connected) {
-          sock.emit("message:read", { withUserId: other.id });
-        } else {
-          await markRead(other.id).catch(() => {});
-        }
+        markThreadRead(other.id);
       } catch (e: unknown) {
-        setChatError(e instanceof Error ? e.message : "Failed to load chat");
+        if (request === chatSelectionRequest.current) {
+          setChatError(e instanceof Error ? e.message : "Failed to load chat");
+        }
       } finally {
-        setLoadingChat(false);
+        if (request === chatSelectionRequest.current) setLoadingChat(false);
       }
     },
-    [layout.isSplit, meId, navigation, authUser?.id]
+    [layout.isSplit, meId, navigation, authUser?.id, markThreadRead]
   );
 
   const typing = useChatTyping(selectedUser?.id ?? null, !chatLocked);
@@ -484,6 +525,21 @@ export function MessagesHubScreen() {
     [loadThreads, removeMessageLocally]
   );
 
+  const applyInboxMessage = useCallback((message: MessageItem, userId: number, markAsRead = false) => {
+    const otherId = Number(message.senderId) === userId ? Number(message.recipientId) : Number(message.senderId);
+    const pending = folderRef.current === "inbox"
+      ? unstartedThreadsRef.current.find((thread) => thread.otherUser.id === otherId)
+      : undefined;
+    if (!pending && !threadsRef.current.some((thread) => thread.otherUser.id === otherId)) {
+      if (folderRef.current !== "blocked") void loadThreads(undefined, { soft: true, force: true });
+      return;
+    }
+    setThreads((previous) => {
+      const { threads: updated } = patchThreadsFromMessage(previous, message, userId, pending);
+      return markAsRead ? clearThreadUnread(updated, otherId) : updated;
+    });
+  }, [loadThreads]);
+
   useEffect(() => {
     if (meId == null) return;
     let disposed = false;
@@ -520,23 +576,7 @@ export function MessagesHubScreen() {
         mergeSplitMessageRef.current(m);
       }
 
-      // Reload decision is taken outside the updater: React may invoke an
-      // updater more than once, and it must stay free of side effects.
-      let missingThread = false;
-      setThreads((prev) => {
-        const { threads: patched, needsFullReload } = patchThreadsFromMessage(prev, m, meId);
-        missingThread = needsFullReload;
-        return isOpenInSplit ? clearThreadUnread(patched, otherId) : patched;
-      });
-
-      if (missingThread) {
-        // First message of a brand new conversation — the peer's name and photo
-        // are not in the socket payload, so the row has to come from the API.
-        loadThreads(folderRef.current === "inbox" ? "inbox" : undefined, {
-          soft: true,
-          force: true
-        }).catch(() => {});
-      }
+      applyInboxMessage(m, meId, isOpenInSplit);
     });
 
     const deletedHandlerId = Symbol("hub-deleted");
@@ -579,7 +619,7 @@ export function MessagesHubScreen() {
       registerGlobalConversationDeletedHandler(conversationDeletedHandlerId, null);
       unsubPresence();
     };
-  }, [loadThreads, meId, selectedUser?.id, layout.isSplit]);
+  }, [loadThreads, meId, selectedUser?.id, layout.isSplit, applyInboxMessage]);
 
   /**
    * Watch presence for every peer in the list. Transitions are delivered to
@@ -652,17 +692,8 @@ export function MessagesHubScreen() {
     }
   }, [selectedThreadUserId]);
 
-  /** Socket-first; the REST route emits the same event when we are offline. */
-  const markReadSplitRef = useRef<(id: number) => void>(() => {});
-  markReadSplitRef.current = (otherUserId: number) => {
-    setThreads((prev) => clearThreadUnread(prev, otherUserId));
-    const sock = getSocketInstance();
-    if (sock?.connected) {
-      sock.emit("message:read", { withUserId: otherUserId });
-      return;
-    }
-    markRead(otherUserId).catch(() => {});
-  };
+  const markReadSplitRef = useRef(markThreadRead);
+  markReadSplitRef.current = markThreadRead;
 
   useChatSocket(
     selectedUser?.id ?? null,
@@ -743,11 +774,7 @@ export function MessagesHubScreen() {
           forgottenIds: forgottenMessageIdsRef.current
         })
       );
-      setThreads((prev) => {
-        const { threads: next, needsFullReload } = patchThreadsFromMessage(prev, saved, meId);
-        if (needsFullReload) loadThreads(undefined, { soft: true }).catch(() => {});
-        return next;
-      });
+      applyInboxMessage(saved, meId);
       listRef.current?.scrollToBottom(true);
     } catch (e: unknown) {
       removeOptimistic();
@@ -758,7 +785,7 @@ export function MessagesHubScreen() {
           : "Could not send message. Check your connection and try again."
       );
     }
-  }, [chatLocked, input, loadThreads, meId, selectedUser, sending, stopTyping]);
+  }, [applyInboxMessage, chatLocked, input, meId, selectedUser, sending, stopTyping]);
 
   const renderThread = useCallback(
     ({ item }: { item: Thread }) => {
@@ -766,7 +793,7 @@ export function MessagesHubScreen() {
       return (
         <ThreadRow
           name={item.otherUser.name}
-          preview={last ? last.body : " "}
+          preview={last ? last.body : "Start a chat"}
           time={
             last
               ? new Date(last.createdAt).toLocaleTimeString([], {
@@ -783,7 +810,7 @@ export function MessagesHubScreen() {
           muted={item.muted}
           archived={item.archived}
           left={item.left}
-          onPress={() => openThread(item)}
+          onPress={() => openThread(item.otherUser, last ? item : undefined)}
           colors={threadColors}
         />
       );
@@ -794,10 +821,6 @@ export function MessagesHubScreen() {
   const keyThread = useCallback((t: Thread) => String(t.otherUser.id), []);
 
   const tabBottomPad = Math.max(layout.insets.bottom, 8) + FLOATING_TAB_BAR_HEIGHT + 16;
-  const unreadMessageCount = useMemo(
-    () => threads.reduce((sum, t) => sum + (t.unreadCount ?? 0), 0),
-    [threads]
-  );
 
   const onTabPress = useCallback(
     (tab: TabId) => {
@@ -810,7 +833,6 @@ export function MessagesHubScreen() {
     <BottomTabBar
       activeTab="messages"
       onTabPress={onTabPress}
-      messageCount={unreadMessageCount}
       bottomInset={layout.insets.bottom}
     />
   );
@@ -859,6 +881,19 @@ export function MessagesHubScreen() {
     navigation.navigate("SearchMembers", { context: "messages" });
   }, [navigation]);
 
+  const inboxThreads = useMemo(() => {
+    if (!showUnstarted) return threads;
+    const opened = new Set(threads.map((thread) => thread.otherUser.id));
+    return [...threads, ...unstartedThreads.filter((thread) => !opened.has(thread.otherUser.id))];
+  }, [showUnstarted, threads, unstartedThreads]);
+
+  const unstartedError = showUnstarted ? unstarted.error : null;
+  const retryUnstarted = unstartedError
+    ? unstarted.reload
+    : showUnstarted && unstarted.loadMoreError ? unstarted.loadMore : undefined;
+
+  const retryMore = retryUnstarted ?? (loadMoreThreadsError ? loadMoreThreads : undefined);
+
   const threadPanel = (
     <ThreadListPanel
       width={layout.sidebarWidth}
@@ -868,12 +903,16 @@ export function MessagesHubScreen() {
       colors={threadColors}
       titleSize={layout.titleSize}
       loadingThreads={loadingThreads}
-      loadingMoreThreads={loadingMoreThreads}
-      threadsError={threadsError}
-      threads={threads}
+      loadingMoreThreads={loadingMoreThreads || (showUnstarted && (unstarted.loading || unstarted.loadingMore))}
+      threadsError={threadsError || (inboxThreads.length === 0 ? unstartedError : null)}
+      threads={inboxThreads}
+      onRetryMore={retryMore}
+      onStartNewChat={recentChatsLoaded && !newChatsOpened ? () => setNewChatsOpened(true) : undefined}
       renderThread={renderThread}
       keyThread={keyThread}
-      onEndReachedThreads={() => void loadMoreThreads()}
+      onEndReachedThreads={showUnstarted
+        ? (unstarted.hasMore ? unstarted.loadMore : undefined)
+        : threadsNextCursor != null ? loadMoreThreads : undefined}
       folder={folder}
       onFolderChange={onFolderChange}
       contentBottomInset={tabBottomPad}
@@ -929,11 +968,17 @@ export function MessagesHubScreen() {
     );
   }
 
+  const showTabBar = !selectedUser || !layout.keyboardVisible;
+
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]} edges={["top", "left", "right"]}>
+    <SafeAreaView
+      style={[styles.fill, { backgroundColor: colors.background }]}
+      edges={["top", "left", "right"]}
+      onLayout={layout.onLayout}
+    >
       <View style={styles.splitRow}>
         {threadPanel}
-        <View style={[styles.chatColumn, { paddingBottom: tabBottomPad }]}>
+        <View style={[styles.chatColumn, { paddingBottom: showTabBar ? tabBottomPad : 0 }]}>
           {selectedUser ? (
             <ChatPanel
               title={selectedUser.fullName}
@@ -986,7 +1031,7 @@ export function MessagesHubScreen() {
           )}
         </View>
       </View>
-      {tabBar}
+      {showTabBar ? tabBar : null}
     </SafeAreaView>
   );
 }

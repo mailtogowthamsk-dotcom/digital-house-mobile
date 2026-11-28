@@ -57,7 +57,7 @@ type AuthContextValue = {
   isRestoring: boolean;
   signIn: (accessToken: string, user: MeUser) => Promise<void>;
   signOut: () => Promise<void>;
-  refreshSession: () => Promise<void>;
+  refreshSession: (options?: { requireFresh?: boolean }) => Promise<void>;
   /** Apply an already-fetched /me user (e.g. after registration correction). */
   applyUser: (user: MeUser) => Promise<void>;
   initialRoute: RootAuthRoute;
@@ -124,7 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<MeUser | null>(null);
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const bootstrapDone = useRef(false);
-  const restoringRef = useRef(false);
+  const restoreRequest = useRef<Promise<boolean> | null>(null);
   /** Blocks restore/401 sign-out while OTP/Google sign-in is committing. */
   const signInLockRef = useRef(false);
   const statusRef = useRef<AuthStatus>("loading");
@@ -196,10 +196,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSessionEpoch((n) => n + 1);
   }, []);
 
-  const restoreSession = useCallback(async () => {
-    if (signInLockRef.current) return;
-    if (restoringRef.current) return;
-    restoringRef.current = true;
+  const endRegistrationSession = useCallback(async (approved: boolean) => {
+    markApprovalReauthRequired(approved);
+    hardResetRealtime();
+    clearWelcomeSession();
+    await clearToken();
+    await clearUserSnapshot();
+    applySession(null, true);
+    bumpSessionEpoch();
+  }, [applySession, bumpSessionEpoch]);
+
+  const runSessionRestore = useCallback(async (): Promise<boolean> => {
     setAllowAutoClearOn401(false);
     try {
       const { startupMark } = await import("../utils/startupTiming");
@@ -208,25 +215,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       /* metrics */
     }
 
+    let token: string | null = null;
     try {
-      const token = await getTokenReliable();
+      token = await getTokenReliable();
       if (!token) {
         const snapshot = await getUserSnapshot();
-        if (snapshot) {
-          applySession(snapshot, false);
-          return;
+        if ((snapshot && isWaitingAuthStatus(statusForUser(snapshot, false))) ||
+            isWaitingAuthStatus(statusRef.current)) {
+          await endRegistrationSession(false);
+        } else {
+          if (snapshot) await clearUserSnapshot();
+          applySession(null, true);
         }
-        applySession(null, true);
-        return;
+        return true;
       }
 
-      let me: MeUser;
+      let session: Awaited<ReturnType<typeof getMe>>;
       try {
-        me = await getMe();
+        session = await getMe();
       } catch (firstErr) {
         if (getErrorStatus(firstErr) === 401) {
           await new Promise((r) => setTimeout(r, 350));
-          me = await getMe();
+          session = await getMe();
         } else {
           throw firstErr;
         }
@@ -237,21 +247,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         /* metrics */
       }
+      if (signInLockRef.current || (await getTokenReliable()) !== token) return false;
+      const { user: me, accessToken: upgradedToken } = session;
       const snapshot = await getUserSnapshot();
-      if (shouldReauthAfterApproval(snapshot, statusRef.current, me, false)) {
-        markApprovalReauthRequired(true);
-        hardResetRealtime();
-        clearWelcomeSession();
-        await clearToken();
-        await clearUserSnapshot();
-        applySession(null, true);
-        bumpSessionEpoch();
-        return;
+      if (session.requiresSignIn ||
+          (!session.registrationUpgrade && !upgradedToken &&
+            shouldReauthAfterApproval(snapshot, statusRef.current, me, false))) {
+        await endRegistrationSession(true);
+        return true;
       }
-      await setUserSnapshot(me);
-      applySession(me, false);
+      if (upgradedToken) {
+        await setToken(upgradedToken);
+        // The server can identify this member token on the next restore even
+        // if the older waiting snapshot could not be replaced.
+        await setUserSnapshot(me).catch(() => {});
+      } else {
+        await setUserSnapshot(me);
+      }
+      applySession(me, false, { skipApprovalReauth: Boolean(upgradedToken || session.registrationUpgrade) });
+      return true;
     } catch (err) {
-      if (signInLockRef.current) return;
+      if (signInLockRef.current || (token && statusRef.current !== "loading" &&
+          (await getTokenReliable()) !== token)) return false;
       const httpStatus = getErrorStatus(err);
       if (httpStatus === 401) {
         const msg =
@@ -265,31 +282,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           snapshot?.status === "PENDING_REVIEW" ||
           snapshot?.status === "CHANGES_REQUESTED";
         if (waiting && msg === "Invalid or expired token") {
-          markApprovalReauthRequired(true);
-          hardResetRealtime();
-          clearWelcomeSession();
-          await clearToken();
-          await clearUserSnapshot();
-          applySession(null, true);
-          bumpSessionEpoch();
-          return;
+          await endRegistrationSession(false);
+          return true;
         }
         if (msg === "Unauthorized") {
           const token = await getTokenReliable();
           if (token && snapshot) {
             applySession(snapshot, false);
-            return;
+            return false;
           }
         }
         // Never wipe a session that was just established in-memory by signIn.
         if (!waiting && isSignedInStatus(statusRef.current) && userRef.current) {
           applySession(userRef.current, false);
-          return;
+          return false;
         }
         hardResetRealtime();
         await clearToken();
         await clearUserSnapshot();
         applySession(null, true);
+        return true;
       } else if (httpStatus === 403) {
         const snapshot = await getUserSnapshot();
         if (snapshot) {
@@ -308,15 +320,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           applySession(snapshot, false);
         } else if (token && userRef.current) {
           applySession(userRef.current, false);
-        } else if (snapshot) {
-          applySession(snapshot, false);
         } else {
           applySession(null, true);
         }
       }
+      return false;
     } finally {
       setAllowAutoClearOn401(true);
-      restoringRef.current = false;
       bootstrapDone.current = true;
       try {
         const { startupMark } = await import("../utils/startupTiming");
@@ -325,7 +335,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         /* metrics */
       }
     }
-  }, [applySession, bumpSessionEpoch]);
+  }, [applySession, endRegistrationSession]);
+
+  const restoreSession = useCallback(() => {
+    if (restoreRequest.current) return restoreRequest.current;
+    if (signInLockRef.current) return Promise.resolve(false);
+    const request = runSessionRestore().finally(() => {
+      restoreRequest.current = null;
+    });
+    restoreRequest.current = request;
+    return request;
+  }, [runSessionRestore]);
 
   useEffect(() => {
     restoreSession();
@@ -409,15 +429,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Soft refresh profile in background — never clear the session on failure.
         void (async () => {
           try {
-            const me = await getMe();
-            if (signInLockRef.current) {
-              // Still in sign-in commit window; apply quietly.
-              await setUserSnapshot(me);
-              applySession(me, false, { skipApprovalReauth: true });
-            } else if (isSignedInStatus(statusRef.current)) {
-              await setUserSnapshot(me);
-              applySession(me, false, { skipApprovalReauth: true });
+            const session = await getMe();
+            if ((await getTokenReliable()) !== accessToken || !isSignedInStatus(statusRef.current)) return;
+            if (session.requiresSignIn ||
+                (!session.registrationUpgrade && !session.accessToken &&
+                  shouldReauthAfterApproval(userRef.current, statusRef.current, session.user, false))) {
+              await endRegistrationSession(true);
+              return;
             }
+            if (session.accessToken) {
+              await setToken(session.accessToken);
+              await setUserSnapshot(session.user).catch(() => {});
+            } else {
+              await setUserSnapshot(session.user);
+            }
+            applySession(session.user, false, {
+              skipApprovalReauth: Boolean(session.accessToken || session.registrationUpgrade)
+            });
           } catch {
             /* keep the verified OTP/Google session */
           }
@@ -430,7 +458,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }, 800);
       }
     },
-    [applySession, bumpSessionEpoch]
+    [applySession, bumpSessionEpoch, endRegistrationSession]
   );
 
   const signOut = useCallback(async () => {
@@ -453,8 +481,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applySession, bumpSessionEpoch]);
 
-  const refreshSession = useCallback(async () => {
-    await restoreSession();
+  const refreshSession = useCallback(async (options?: { requireFresh?: boolean }) => {
+    const refreshed = await restoreSession();
+    if (options?.requireFresh && !refreshed) {
+      throw new Error("Could not verify registration status");
+    }
   }, [restoreSession]);
 
   const applyUser = useCallback(

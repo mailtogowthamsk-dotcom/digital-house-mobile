@@ -9,9 +9,7 @@ import {
   RefreshControl,
   TextInput,
   Modal,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform
+  ScrollView
 } from "react-native";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,6 +23,7 @@ import {
 import { getErrorStatus } from "../../api/client";
 import { mergeById } from "../../utils/mergeById";
 import { PrimaryButton } from "../../components/ui/PrimaryButton";
+import { ModalKeyboardAvoiding } from "../../components/ui/ModalKeyboardAvoiding";
 import { MasterDataSuggestInput } from "../../components/masterData/MasterDataSuggestInput";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing, radius } from "../../theme/spacing";
@@ -1129,9 +1128,8 @@ export function JobsHomeScreen() {
         animationType="slide"
         onRequestClose={() => setFilterModalOpen(false)}
       >
-        <KeyboardAvoidingView
+        <ModalKeyboardAvoiding
           style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
           <Pressable style={{ flex: 1 }} onPress={() => setFilterModalOpen(false)} />
           <ScrollView style={s.modalSheet} keyboardShouldPersistTaps="handled">
@@ -1275,7 +1273,7 @@ export function JobsHomeScreen() {
               />
             </View>
           </ScrollView>
-        </KeyboardAvoidingView>
+        </ModalKeyboardAvoiding>
       </Modal>
     </View>
   );

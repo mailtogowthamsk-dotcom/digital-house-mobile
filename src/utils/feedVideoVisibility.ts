@@ -3,6 +3,7 @@ import { prefetchFeedVideoToDisk } from "./feedVideoFileCache";
 
 export function isFeedVideoItem(item: PostCardData): boolean {
   return (
+    item.mediaAttachments?.some((attachment) => attachment.mediaType === "video") ||
     item.mediaType === "video" ||
     Boolean(item.imageUri && /\.(mp4|mov|m4v)(\?|$)/i.test(item.imageUri))
   );
@@ -101,7 +102,8 @@ export function prefetchFeedVideosInWindow(
   for (const id of ids) {
     if (!id) continue;
     const item = feedItems.find((p) => p.id === id);
-    if (!item || !isFeedVideoItem(item) || !item.imageUri) continue;
-    prefetchFeedVideoToDisk(item.imageUri);
+    if (!item || !isFeedVideoItem(item)) continue;
+    const url = item.mediaAttachments?.find((attachment) => attachment.mediaType === "video")?.url ?? item.imageUri;
+    if (url) prefetchFeedVideoToDisk(url);
   }
 }

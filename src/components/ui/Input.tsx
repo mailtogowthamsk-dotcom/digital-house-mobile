@@ -8,6 +8,7 @@ import { TEXT_FIELD_MIN_HEIGHT, settingsField, textFieldPad } from "../../theme/
 
 type InputProps = TextInputProps & {
   label?: string;
+  compactSpacing?: boolean;
   error?: string;
   containerStyle?: ViewStyle;
   leftIcon?: React.ReactNode;
@@ -17,6 +18,7 @@ type InputProps = TextInputProps & {
 
 export function Input({
   label,
+  compactSpacing = false,
   error,
   containerStyle,
   style,
@@ -97,6 +99,7 @@ export function Input({
           color: colors.text
         },
         wrapCompact: { marginBottom: spacing.md },
+        wrapTight: { marginBottom: spacing.sm },
         labelCompact: { fontSize: 12, lineHeight: 16, marginBottom: 4 },
         rowCompact: {
           minHeight: settingsField.minHeight,
@@ -123,8 +126,8 @@ export function Input({
   );
 
   return (
-    <View style={[s.wrap, compact && s.wrapCompact, containerStyle]}>
-      {label ? <Text style={[s.label, compact && s.labelCompact]}>{label}</Text> : null}
+    <View style={[s.wrap, compactSpacing ? s.wrapTight : compact && s.wrapCompact, containerStyle]}>
+      {label ? <Text style={[s.label, (compact || compactSpacing) && s.labelCompact]}>{label}</Text> : null}
       <View
         style={[
           s.inputRow,

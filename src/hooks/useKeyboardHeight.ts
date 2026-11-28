@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Dimensions,
   Keyboard,
@@ -70,6 +70,29 @@ function useKeyboardMetric(measure: (e: KeyboardEvent) => number): number {
  */
 export function useKeyboardScreenHeight(): number {
   return useKeyboardMetric(keyboardScreenOverlapPx);
+}
+
+/** Keyboard overlap left after any Android window resize, including overlay-only windows. */
+export function useKeyboardWindowOverlap(width: number, height: number) {
+  const imeHeight = useKeyboardScreenHeight();
+  const closedWindow = useRef({ width, height });
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android") return;
+    if (closedWindow.current.width !== width) {
+      closedWindow.current = { width, height };
+    } else if (imeHeight === 0) {
+      // The resize may arrive before keyboardDidShow.
+      closedWindow.current.height = Math.max(closedWindow.current.height, height);
+    }
+  }, [height, imeHeight, width]);
+
+  const resizedBy =
+    Platform.OS === "android" && closedWindow.current.width === width
+      ? Math.max(0, closedWindow.current.height - height)
+      : 0;
+
+  return { keyboardVisible: imeHeight > 0, overlap: Math.max(0, imeHeight - resizedBy) };
 }
 
 /**

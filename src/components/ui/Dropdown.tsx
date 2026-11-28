@@ -20,6 +20,8 @@ import { useTheme } from "../../theme/ThemeContext";
 
 type DropdownProps = {
   label?: string;
+  compactSpacing?: boolean;
+  error?: string;
   placeholder: string;
   value: string;
   options: { label: string; value: string }[];
@@ -37,6 +39,8 @@ type DropdownProps = {
 
 export function Dropdown({
   label,
+  compactSpacing = false,
+  error,
   placeholder,
   value,
   options,
@@ -101,15 +105,19 @@ export function Dropdown({
     : mode === "dark" ? "rgba(37, 99, 235, 0.22)" : "rgba(37, 99, 235, 0.1)";
 
   return (
-    <View style={[s.wrap, compact && s.wrapCompact, containerStyle]}>
+    <View style={[s.wrap, compactSpacing ? s.wrapTight : compact && s.wrapCompact, containerStyle]}>
       {label ? (
-        <Text style={[s.label, compact && s.labelCompact, { color: labelColor }]}>
+        <Text style={[s.label, (compact || compactSpacing) && s.labelCompact, { color: labelColor }]}>
           {label}
           {required ? " *" : ""}
         </Text>
       ) : null}
       <Pressable
-        style={[s.inputRow, compact && s.inputRowCompact, { backgroundColor: fieldBg, borderColor: fieldBorder }]}
+        style={[
+          s.inputRow,
+          compact && s.inputRowCompact,
+          { backgroundColor: fieldBg, borderColor: error ? colors.error : fieldBorder }
+        ]}
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={label ? `${label}, ${display}` : display}
@@ -124,6 +132,7 @@ export function Dropdown({
         <Ionicons name="chevron-down" size={compact ? 16 : 20} color={fieldIcon} />
       </Pressable>
 
+      {error ? <Text style={{ color: colors.error, fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
       <Modal
         visible={open}
         transparent
@@ -311,6 +320,7 @@ const s = StyleSheet.create({
   },
   inputText: { fontSize: 15, flex: 1, paddingRight: 8 },
   wrapCompact: { marginBottom: spacing.md },
+  wrapTight: { marginBottom: spacing.sm },
   labelCompact: { fontSize: 12, lineHeight: 16, marginBottom: 4 },
   inputRowCompact: { ...settingsField, borderWidth: StyleSheet.hairlineWidth },
   inputTextCompact: { fontSize: 14 },

@@ -105,6 +105,8 @@ function feedItemToPostCard(item: FeedItem): PostCardData {
       mediaUrlThumb: item.mediaUrlThumb ?? null,
       mediaUrl: item.mediaUrl
     }),
+    captionOnly: item.captionOnly,
+    mediaAttachments: item.mediaAttachments,
     videoDuration: item.videoDuration ?? null,
     likeCount: item.counts.likes,
     commentCount: item.counts.comments,

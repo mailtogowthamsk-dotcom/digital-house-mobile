@@ -99,6 +99,10 @@ export type ProfilePostItem = {
   description: string | null;
   mediaUrl: string | null;
   thumbnailUrl?: string | null;
+  mediaType?: import("./posts.api").PostDetailResponse["media_type"];
+  videoDuration?: number | null;
+  mediaAttachments?: import("./posts.api").PostAttachment[];
+  captionOnly?: boolean;
   createdAt: string;
   visibility: string;
   status: string;
@@ -150,9 +154,7 @@ const defaultStats = {
 
 /** GET /api/profile/me – full profile (masked email/mobile) + stats + sections + completion. No cache so image URL is always fresh (signed). */
 export async function getProfile(): Promise<ProfileMeResponse> {
-  const { data } = await api.get<{ ok: boolean } & ProfileMeResponse>("/profile/me", {
-    headers: { "Cache-Control": "no-cache", Pragma: "no-cache" }
-  });
+  const { data } = await api.get<{ ok: boolean } & ProfileMeResponse>("/profile/me");
   if (!data?.ok) throw new Error((data as any)?.message ?? "Failed to load profile");
   const raw = data as Record<string, unknown>;
   const profileImageFromServer = raw.profile_image ?? raw.profileImage ?? null;

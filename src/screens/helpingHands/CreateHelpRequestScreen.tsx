@@ -8,6 +8,7 @@ import {
   TextInput,
   Image,
   Platform,
+  useWindowDimensions,
   ActivityIndicator
 } from "react-native";
 import { AppKeyboardAvoidingView } from "../../components/ui/AppKeyboardAvoidingView";
@@ -25,7 +26,7 @@ import { spacing, radius } from "../../theme/spacing";
 import { textField, textFieldMultiline } from "../../theme/textField";
 import { appAlert } from "../../utils/appAlert";
 import { ensureMediaLibraryRead } from "../../permissions";
-import { useKeyboardHeight } from "../../hooks/useKeyboardHeight";
+import { useKeyboardWindowOverlap } from "../../hooks/useKeyboardHeight";
 import type { RootStackParamList } from "../../navigation/types";
 import {
   HELP_CATEGORIES,
@@ -46,7 +47,9 @@ export function CreateHelpRequestScreen() {
   const isEditing = editPostId != null && editPostId > 0;
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const keyboardHeight = useKeyboardHeight();
+  const { width, height } = useWindowDimensions();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const { overlap: keyboardOverlap } = useKeyboardWindowOverlap(width, viewportHeight || height);
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<string | null>(null);
   const [urgency, setUrgency] = useState<string>("NORMAL");
@@ -340,23 +343,24 @@ export function CreateHelpRequestScreen() {
   }
 
   return (
-    <View style={s.root}>
+    <View
+      style={s.root}
+      onLayout={Platform.OS === "android"
+        ? (event) => setViewportHeight(event.nativeEvent.layout.height)
+        : undefined}
+    >
       <MatrimonyScreenHeader
         title={isEditing ? "Edit Request" : "Create Request"}
         onBack={() => navigation.goBack()}
       />
       {/*
         androidPad=false: shrinking the flex child when the keyboard opens remounts/blurs
-        multiline description on Android. Pad ScrollView content + footer instead.
+        multiline description on Android. Move the footer so the scroll viewport
+        ends above the keyboard.
       */}
       <AppKeyboardAvoidingView style={{ flex: 1 }} androidPad={false}>
         <ScrollView
-          contentContainerStyle={[
-            s.body,
-            Platform.OS === "android" && keyboardHeight > 0
-              ? { paddingBottom: 40 + keyboardHeight }
-              : null
-          ]}
+          contentContainerStyle={s.body}
           keyboardShouldPersistTaps="always"
           // "on-drag" / default Android dismiss + focus scroll dismissed the description keyboard.
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
@@ -503,8 +507,8 @@ export function CreateHelpRequestScreen() {
         <View
           style={[
             s.footer,
-            Platform.OS === "android" && keyboardHeight > 0
-              ? { marginBottom: keyboardHeight }
+            Platform.OS === "android" && keyboardOverlap > 0
+              ? { marginBottom: keyboardOverlap }
               : null
           ]}
         >

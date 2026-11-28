@@ -41,6 +41,8 @@ export type FeedAuthor = {
 };
 
 export type FeedItem = {
+  captionOnly?: boolean;
+  mediaAttachments?: import("./posts.api").PostAttachment[];
   postId: number;
   postType: string;
   title: string;

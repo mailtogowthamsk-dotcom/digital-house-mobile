@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from "react";
+import React, { useEffect, useState, useRef, useMemo } from "react";
 import {
   View,
   Text,
@@ -9,12 +9,12 @@ import {
   Image,
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
   TextInput,
   StatusBar,
   useWindowDimensions
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppKeyboardAvoidingView } from "../../components/ui/AppKeyboardAvoidingView";
 import { verifyOtp } from "../../api/auth.api";
 import { getAuthErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
@@ -61,8 +61,8 @@ function computeOtpLayout(screenWidth: number) {
 
 export function OtpVerifyScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { width: screenWidth, height } = useWindowDimensions();
-  const logoSize = Math.min(screenWidth * 0.22, height * 0.10, 76);
+  const { width: screenWidth } = useWindowDimensions();
+  const logoSize = Math.min(screenWidth * 0.22, 76);
   const otpLayout = useMemo(() => computeOtpLayout(screenWidth), [screenWidth]);
   const { signIn } = useAuth();
   const email = route.params.email as string;
@@ -72,6 +72,14 @@ export function OtpVerifyScreen({ route, navigation }: any) {
   const [msg, setMsg] = useState<string | null>(null);
   const inputRef = useRef<TextInput>(null);
   const verifyingRef = useRef(false);
+
+  useEffect(() => {
+    return navigation.addListener("transitionEnd", (event: { data: { closing: boolean } }) => {
+      if (!event.data.closing && navigation.isFocused() && !verifyingRef.current) {
+        inputRef.current?.focus();
+      }
+    });
+  }, [navigation]);
 
   const onVerify = async (code: string) => {
     if (verifyingRef.current || signedIn || loading) return;
@@ -92,7 +100,9 @@ export function OtpVerifyScreen({ route, navigation }: any) {
       setLoading(false);
       setOtp("");
       setMsg(getAuthErrorMessage(e));
-      requestAnimationFrame(() => inputRef.current?.focus());
+      requestAnimationFrame(() => {
+        if (navigation.isFocused()) inputRef.current?.focus();
+      });
     }
   };
 
@@ -106,8 +116,6 @@ export function OtpVerifyScreen({ route, navigation }: any) {
     }
   };
 
-  const focusInput = () => inputRef.current?.focus();
-
   // Same as Login: Android resize already shrinks the window — extra androidPad
   // creates a blank gap above the keyboard.
   const scroll = (
@@ -118,9 +126,8 @@ export function OtpVerifyScreen({ route, navigation }: any) {
         { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }
       ]}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
+      keyboardDismissMode={Platform.OS === "android" ? "none" : "on-drag"}
       showsVerticalScrollIndicator={false}
-      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
     >
       <Pressable
         style={({ pressed }) => [s.backWrap, pressed && { opacity: 0.7 }]}
@@ -146,28 +153,13 @@ export function OtpVerifyScreen({ route, navigation }: any) {
           </Text>
         </View>
 
-        <TextInput
-          ref={inputRef}
-          value={otp}
-          onChangeText={setOtpValue}
-          keyboardType="number-pad"
-          maxLength={OTP_LENGTH}
-          editable={!loading && !signedIn}
-          autoFocus
-          style={s.hiddenInput}
-          accessibilityLabel="OTP code input"
-          textContentType="oneTimeCode"
-          autoComplete="sms-otp"
-        />
-
-        <Pressable
-          style={[s.otpBoxRow, { gap: otpLayout.gap }]}
-          onPress={focusInput}
-          disabled={loading || signedIn}
-        >
+        <View style={[s.otpBoxRow, { gap: otpLayout.gap }]}>
           {Array.from({ length: OTP_LENGTH }).map((_, i) => (
             <View
               key={i}
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
               style={[
                 s.otpBox,
                 {
@@ -185,7 +177,24 @@ export function OtpVerifyScreen({ route, navigation }: any) {
               {otp.length === i && !loading && !signedIn ? <View style={s.otpCursor} /> : null}
             </View>
           ))}
-        </Pressable>
+          <TextInput
+            ref={inputRef}
+            value={otp}
+            onChangeText={setOtpValue}
+            keyboardType="number-pad"
+            maxLength={OTP_LENGTH}
+            editable={!loading && !signedIn}
+            caretHidden
+            disableFullscreenUI
+            autoCorrect={false}
+            spellCheck={false}
+            selectionColor="transparent"
+            style={s.otpInput}
+            accessibilityLabel="6-digit verification code"
+            textContentType="oneTimeCode"
+            autoComplete="sms-otp"
+          />
+        </View>
         <Text style={s.otpHint}>
           {signedIn || loading
             ? "Signing you in…"
@@ -225,13 +234,7 @@ export function OtpVerifyScreen({ route, navigation }: any) {
       />
       <LinearGradient colors={LANDING_GRADIENT} style={StyleSheet.absoluteFill} pointerEvents="none" />
       <StatusBar translucent backgroundColor="transparent" barStyle="dark-content" />
-      {Platform.OS === "ios" ? (
-        <KeyboardAvoidingView style={s.keyboard} behavior="padding" keyboardVerticalOffset={0}>
-          {scroll}
-        </KeyboardAvoidingView>
-      ) : (
-        <View style={s.keyboard}>{scroll}</View>
-      )}
+      <AppKeyboardAvoidingView style={s.keyboard}>{scroll}</AppKeyboardAvoidingView>
     </View>
   );
 }
@@ -296,11 +299,12 @@ const s = StyleSheet.create({
     fontWeight: "600",
     color: BRAND_PRIMARY
   },
-  hiddenInput: {
-    position: "absolute",
-    opacity: 0,
-    width: 1,
-    height: 1
+  otpInput: {
+    ...StyleSheet.absoluteFill,
+    opacity: 0.02,
+    color: "transparent",
+    backgroundColor: "transparent",
+    padding: 0
   },
   otpBoxRow: {
     flexDirection: "row",

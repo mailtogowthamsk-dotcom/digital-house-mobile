@@ -56,6 +56,8 @@ type ThreadListPanelProps = {
   contentBottomInset?: number;
   /** Shown when folder is Blocked. */
   blockedMembers?: BlockedListMember[];
+  onRetryMore?: () => void;
+  onStartNewChat?: () => void;
   onUnblockMember?: (member: BlockedListMember) => void;
   onOpenBlockedMember?: (member: BlockedListMember) => void;
 };
@@ -79,13 +81,14 @@ function ThreadListPanelComponent(props: ThreadListPanelProps) {
     onFolderChange,
     contentBottomInset = 0,
     blockedMembers = [],
+    onRetryMore,
+    onStartNewChat,
     onUnblockMember,
     onOpenBlockedMember
   } = props;
 
   const isArchived = folder === "archived";
   const isBlocked = folder === "blocked";
-
   const emptyTitle = isBlocked
     ? "No blocked members"
     : isArchived
@@ -185,8 +188,9 @@ function ThreadListPanelComponent(props: ThreadListPanelProps) {
             title="Couldn't load chats"
             subtitle={threadsError}
             colors={colors}
+            onRetry={onRetryMore}
           />
-        ) : listEmpty ? (
+        ) : listEmpty && !loadingMoreThreads && !onRetryMore && !onStartNewChat && !onEndReachedThreads ? (
           <EmptyState
             icon={
               isBlocked
@@ -263,13 +267,25 @@ function ThreadListPanelComponent(props: ThreadListPanelProps) {
             windowSize={9}
             updateCellsBatchingPeriod={50}
             initialNumToRender={12}
-            onEndReached={() => onEndReachedThreads?.()}
+            onEndReached={onRetryMore ? undefined : onEndReachedThreads}
             onEndReachedThreshold={0.4}
             ListFooterComponent={
               loadingMoreThreads ? (
                 <View style={{ paddingVertical: 16, alignItems: "center" }}>
                   <ActivityIndicator color={colors.primary} />
                 </View>
+              ) : onRetryMore ? (
+                <Pressable style={styles.pageFooter} onPress={onRetryMore} accessibilityRole="button">
+                  <Text style={{ color: colors.primary }}>Retry loading more</Text>
+                </Pressable>
+              ) : onStartNewChat ? (
+                <Pressable
+                  style={styles.pageFooter}
+                  onPress={onStartNewChat}
+                  accessibilityRole="button"
+                >
+                  <Text style={{ color: colors.primary, fontWeight: "700" }}>Start a new chat</Text>
+                </Pressable>
               ) : null
             }
           />
@@ -283,12 +299,14 @@ function EmptyState({
   icon,
   title,
   subtitle,
-  colors
+  colors,
+  onRetry
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   subtitle: string;
   colors: Colors;
+  onRetry?: () => void;
 }) {
   return (
     <View style={styles.centered}>
@@ -297,11 +315,17 @@ function EmptyState({
       </View>
       <Text style={[styles.emptyTitle, { color: colors.text }]}>{title}</Text>
       <Text style={[styles.emptySub, { color: colors.textSecondary }]}>{subtitle}</Text>
+      {onRetry ? (
+        <Pressable style={styles.pageFooter} onPress={onRetry} accessibilityRole="button">
+          <Text style={{ color: colors.primary }}>Try again</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  pageFooter: { paddingVertical: 16, alignItems: "center" },
   panel: {
     flexShrink: 0,
     borderRightWidth: StyleSheet.hairlineWidth,

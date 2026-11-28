@@ -1,8 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  AccessibilityInfo,
-  Animated,
-  Easing,
   View,
   Text,
   StyleSheet,
@@ -14,34 +11,24 @@ import {
   StatusBar,
   BackHandler
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image as ExpoImage } from "expo-image";
-import { useFocusEffect } from "@react-navigation/native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { getLandingContact, getLandingContent, type LandingContact } from "../../api/landing.api";
+import { HeritageGallery } from "../../components/landing/HeritageGallery";
 import { LandingContactPopup } from "../../components/landing/LandingContactPopup";
 import { fonts } from "../../theme/fonts";
 import { appAlert } from "../../utils/appAlert";
-import { consumeApprovalReauthMessage } from "../../auth/approvalReauth";
+import { consumeApprovalReauthNotice } from "../../auth/approvalReauth";
 
 const H_PAD = 16;
-const CARD_GAP = 10;
+const CARD_GAP = 6;
 const BODY_MAX_WIDTH = 560;
 
 const LOGO = require("../../../assets/logo_digital_house.png");
 const SCENERY = require("../../../assets/landing_scenery.jpg");
-const COMMUNITY_ART = require("../../../assets/landing_background.png");
-
-function entranceStyle(progress: Animated.Value) {
-  return {
-    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.15, 1] }),
-    transform: [
-      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [22, 0] }) }
-    ]
-  };
-}
 
 const GREEN = "#14563F";
 const GREEN_BRIGHT = "#1C6C50";
@@ -86,65 +73,24 @@ const FEATURES: {
 
 export function LandingScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
+  const { height: screenHeight } = useSafeAreaFrame();
   const [logoError, setLogoError] = useState(false);
   const [headline, setHeadline] = useState(FALLBACK_HEADLINE);
   const [contactOpen, setContactOpen] = useState(false);
   const [contactLoading, setContactLoading] = useState(false);
   const [contact, setContact] = useState<LandingContact | null>(null);
-  const availableHeight = height - insets.top - insets.bottom;
+  const availableHeight = screenHeight - insets.top - insets.bottom;
   const tight = availableHeight < 720;
-  const logoSize = Math.round(Math.min(width * 0.30, availableHeight * 0.14, tight ? 82 : 118));
-  const artworkHeight = Math.round(Math.max(54, Math.min(120, availableHeight * (tight ? 0.10 : 0.15))));
-  const cardWidth = Math.floor((Math.min(width, BODY_MAX_WIDTH) - H_PAD * 2 - CARD_GAP * 2) / 3);
-  const topPad =
-    Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight ?? 0) : 0) + 4;
+  const roomy = availableHeight >= 800;
+  const headlineLineHeight = tight ? 16 : 18;
+  const logoSize = Math.round(Math.min(width * 0.33, availableHeight * 0.154, tight ? 90 : 130));
+  const cardWidth = Math.min(140, Math.floor((Math.min(width, BODY_MAX_WIDTH) - H_PAD * 2 - CARD_GAP * 2) / 3));
+  const topPad = insets.top + 4;
   const contactBtnTop = topPad;
   const popupTop = contactBtnTop + 52;
   const popupRight = H_PAD;
   const popupMaxWidth = Math.min(300, width - H_PAD * 2);
-
-  const cardsProgress = useRef(new Animated.Value(1)).current;
-  const actionsProgress = useRef(new Animated.Value(1)).current;
-
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      const timing = {
-        toValue: 1,
-        duration: 460,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: Platform.OS !== "web"
-      };
-      const entrance = Animated.stagger(130, [
-        Animated.timing(cardsProgress, timing),
-        Animated.timing(actionsProgress, timing)
-      ]);
-      const showImmediately = () => {
-        entrance.stop();
-        cardsProgress.setValue(1);
-        actionsProgress.setValue(1);
-      };
-
-      void AccessibilityInfo.isReduceMotionEnabled()
-        .then((reducedMotion) => {
-          if (!active || reducedMotion) return;
-          cardsProgress.setValue(0);
-          actionsProgress.setValue(0);
-          entrance.start();
-        })
-        .catch(() => undefined);
-      const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled) => {
-        if (enabled) showImmediately();
-      });
-
-      return () => {
-        active = false;
-        subscription.remove();
-        showImmediately();
-      };
-    }, [actionsProgress, cardsProgress])
-  );
 
   const closeContact = useCallback(() => setContactOpen(false), []);
 
@@ -153,16 +99,17 @@ export function LandingScreen({ navigation }: any) {
   }, []);
 
   useEffect(() => {
-    const message = consumeApprovalReauthMessage();
-    if (message) appAlert("Account approved", message);
+    const notice = consumeApprovalReauthNotice();
+    if (notice) appAlert(notice.title, notice.message);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     getLandingContent()
       .then((res) => {
+        if (cancelled) return;
         const next = res.headline?.trim();
-        if (!cancelled && next) setHeadline(next);
+        if (next) setHeadline(next);
       })
       .catch(() => undefined);
     return () => {
@@ -275,86 +222,68 @@ export function LandingScreen({ navigation }: any) {
           s.body,
           {
             paddingTop: topPad,
-            paddingBottom: Math.max(insets.bottom, 8) + 4
+            paddingBottom: Math.max(insets.bottom, 8) + (tight ? 4 : 28)
           }
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {!logoError ? (
-          <Image
-            source={LOGO}
-            style={[s.logo, { width: logoSize, height: logoSize }]}
-            resizeMode="contain"
-            onError={() => setLogoError(true)}
-          />
-        ) : (
-          <Text style={s.logoFallback}>Digital House</Text>
-        )}
-
-        <View style={s.intro}>
-          <Text
-            style={[s.titleSecond, tight && s.titleTight]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            allowFontScaling={false}
-          >
-            Digital House
-          </Text>
-
-          <View style={s.headlineBlock}>
-            {headlineLines(headline).map((line, index) => (
-              <Text
-                key={index}
-                style={[s.headline, tight && s.headlineTight]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.65}
-              >
-                {line}
-              </Text>
-            ))}
+        <View style={s.section}>
+          <View style={[s.logoSlot, { height: logoSize }]}>
+            {!logoError ? (
+              <Image
+                source={LOGO}
+                style={{ width: logoSize, height: logoSize }}
+                resizeMode="contain"
+                onError={() => setLogoError(true)}
+              />
+            ) : (
+              <Text style={s.logoFallback}>Digital House</Text>
+            )}
           </View>
 
-          <Text style={s.subtitle} allowFontScaling={false}>
-            Private community for verified members
-          </Text>
-          <Text style={[s.script, tight && s.scriptTight]} allowFontScaling={false}>
-            Connect  •  Share  •  Grow Together
-          </Text>
-        </View>
-
-        <View style={[s.artwork, { height: artworkHeight }]}>
-          <ExpoImage
-            source={COMMUNITY_ART}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            contentPosition={{ left: "50%", top: "59%" }}
-            accessible={false}
-          />
-        </View>
-
-        <Animated.View style={[s.grid, entranceStyle(cardsProgress)]}>
-          {FEATURES.map((item) => (
-            <View key={item.title} style={[s.card, { width: cardWidth }, tight && s.cardTight]}>
-              <View style={[s.iconBubble, tight && s.iconTight, { backgroundColor: item.tint }]}>
-                <MaterialCommunityIcons name={item.icon} size={tight ? 18 : 20} color={item.color} />
-              </View>
-              <Text style={s.cardTitle} numberOfLines={2} allowFontScaling={false}>
-                {item.title}
-              </Text>
-              <Text style={s.cardSub} numberOfLines={2} allowFontScaling={false}>
-                {item.subtitle}
-              </Text>
+          <View style={s.intro}>
+            <View style={[s.headlineBlock, { minHeight: Math.ceil(headlineLineHeight * fontScale) * 2 }]}>
+              {headlineLines(headline).map((line, index) => (
+                <Text
+                  key={index}
+                  style={[s.headline, tight && s.headlineTight, { lineHeight: headlineLineHeight }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.65}
+                >
+                  {line}
+                </Text>
+              ))}
             </View>
-          ))}
-        </Animated.View>
+          </View>
+        </View>
 
-        <Animated.View style={[s.actions, entranceStyle(actionsProgress)]}>
+        <View style={s.section}>
+          <HeritageGallery availableHeight={availableHeight} />
+
+          <View style={[s.grid, !tight && s.gridSpacing]}>
+            {FEATURES.map((item) => (
+              <View key={item.title} style={[s.card, { width: cardWidth }, tight && s.cardTight, roomy && s.cardRoomy]}>
+                <View style={[s.iconBubble, tight && s.iconTight, { backgroundColor: item.tint }]}>
+                  <MaterialCommunityIcons name={item.icon} size={tight ? 15 : 17} color={item.color} />
+                </View>
+                <Text style={s.cardTitle} numberOfLines={2} allowFontScaling={false}>
+                  {item.title}
+                </Text>
+                <Text style={s.cardSub} numberOfLines={2} allowFontScaling={false}>
+                  {item.subtitle}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        <View style={s.actions}>
           <Pressable
             style={({ pressed }) => [s.primaryBtnWrap, pressed && s.pressed]}
             onPress={() => navigation.navigate("Registration")}
             accessibilityRole="button"
-            accessibilityLabel="Get Started"
+            accessibilityLabel="Create Account"
           >
             <LinearGradient
               colors={[GREEN_BRIGHT, GREEN]}
@@ -363,7 +292,7 @@ export function LandingScreen({ navigation }: any) {
               style={s.primaryBtn}
             >
               <Text style={s.primaryBtnText} allowFontScaling={false}>
-                Get Started
+                Create Account
               </Text>
               <Ionicons name="chevron-forward" size={18} color="#FFFFFF" />
             </LinearGradient>
@@ -380,7 +309,7 @@ export function LandingScreen({ navigation }: any) {
               Sign in to your account
             </Text>
           </Pressable>
-        </Animated.View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -422,13 +351,11 @@ const s = StyleSheet.create({
     maxWidth: BODY_MAX_WIDTH,
     paddingHorizontal: H_PAD,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "space-between"
   },
-  logo: {
-    marginTop: 0
-  },
+  section: { width: "100%", alignItems: "center" },
+  logoSlot: { justifyContent: "center", alignItems: "center" },
   logoFallback: {
-    marginTop: 24,
     fontFamily: fonts.bold,
     fontSize: 20,
     color: GREEN_DEEP,
@@ -440,103 +367,68 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 2
   },
-  titleSecond: {
-    marginTop: 2,
-    fontFamily: fonts.bold,
-    fontSize: 30,
-    lineHeight: 36,
-    color: GREEN_DEEP,
-    fontWeight: "700",
-    textAlign: "center"
-  },
-  titleTight: { fontSize: 24, lineHeight: 30 },
   headlineBlock: { width: "100%", marginTop: 8, paddingHorizontal: 4 },
   headline: {
     fontFamily: fonts.semiBold,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
     color: GREEN_DEEP,
     textAlign: "center",
     fontWeight: "600"
   },
-  headlineTight: { fontSize: 12, lineHeight: 18 },
-  subtitle: {
-    marginTop: 4,
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-    color: "#263B34",
-    textAlign: "center",
-    fontWeight: "600"
-  },
-  script: {
-    marginTop: 2,
-    marginBottom: 4,
-    fontFamily: fonts.semiBold,
-    fontSize: 14,
-    fontStyle: "italic",
-    color: GREEN_DEEP,
-    textAlign: "center",
-    fontWeight: "600"
-  },
-  scriptTight: { fontSize: 12, marginBottom: 2 },
-  artwork: {
-    width: "100%",
-    marginTop: 10,
-    borderRadius: 18,
-    overflow: "hidden",
-    backgroundColor: "#F5EBD7"
-  },
+  headlineTight: { fontSize: 11 },
   grid: {
-    marginTop: 8,
-    marginBottom: 10,
+    marginTop: 4,
+    marginBottom: 8,
     width: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
     gap: CARD_GAP,
     justifyContent: "center"
   },
+  gridSpacing: { marginTop: 16 },
   card: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    paddingVertical: 12,
+    borderRadius: 12,
+    paddingVertical: 5,
     paddingHorizontal: 4,
     alignItems: "center",
     shadowColor: CARD_SHADOW,
     shadowOpacity: 0.08,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 2,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
     borderWidth: 1,
     borderColor: "rgba(0,77,44,0.1)"
   },
-  cardTight: { paddingVertical: 6 },
+  cardTight: { paddingVertical: 4 },
+  cardRoomy: { paddingVertical: 11 },
   iconBubble: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 26,
+    height: 26,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 5
+    marginBottom: 2
   },
-  iconTight: { width: 28, height: 28, marginBottom: 2 },
+  iconTight: { width: 22, height: 22 },
   cardTitle: {
     fontFamily: fonts.semiBold,
     fontSize: 12,
-    lineHeight: 15,
+    lineHeight: 14,
     color: "#0F172A",
     textAlign: "center",
     fontWeight: "700"
   },
   cardSub: {
-    marginTop: 3,
+    marginTop: 1,
     fontFamily: fonts.medium,
     fontSize: 10,
-    lineHeight: 13,
+    lineHeight: 12,
     color: "#4B5563",
     textAlign: "center",
     fontWeight: "500"
   },
-  actions: { width: "100%" },
+  actions: { width: "100%", marginTop: 4, bottom: 12 },
   primaryBtnWrap: {
     width: "100%",
     borderRadius: 28,
@@ -565,7 +457,7 @@ const s = StyleSheet.create({
   secondaryBtn: {
     width: "100%",
     minHeight: 44,
-    marginTop: 6,
+    marginTop: 3,
     borderRadius: 28,
     backgroundColor: "#FFFFFF",
     borderWidth: 1,

@@ -4,6 +4,7 @@
  */
 
 export type RegistrationRootRoute =
+  | "Registration"
   | "Landing"
   | "Home"
   | "PendingApproval"
@@ -21,6 +22,7 @@ export type RegistrationAuthStatus =
 
 export type RegistrationUserLike = {
   status: string;
+  signupProvider?: string | null;
   profileComplete?: boolean | null;
   needsUsernameSetup?: boolean | null;
   username?: string | null;
@@ -28,6 +30,11 @@ export type RegistrationUserLike = {
 
 function isWaiting(status: string): boolean {
   return status === "PENDING" || status === "PENDING_REVIEW";
+}
+
+export function canResumeGoogleRegistration(user: RegistrationUserLike | null): boolean {
+  return !!user && user.signupProvider === "GOOGLE" &&
+    user.profileComplete === false && isWaiting(user.status);
 }
 
 export function isWaitingAuthStatus(status: string): boolean {
@@ -60,6 +67,7 @@ export function routeForRegistrationUser(
   if (signedOut || !user) return "Landing";
   if (user.status === "REJECTED") return "Rejected";
   if (user.status === "SUSPENDED") return "Landing";
+  if (canResumeGoogleRegistration(user)) return "Registration";
   if (user.profileComplete === false) return "GoogleCompleteProfile";
   if (!String(user.username ?? "").trim() || user.needsUsernameSetup) {
     // APPROVED or otherwise session-capable without @username → force setup.

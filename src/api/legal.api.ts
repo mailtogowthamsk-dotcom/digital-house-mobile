@@ -115,8 +115,10 @@ export const LEGAL_REGISTRATION_KEYS = [
 /** GET /legal — published catalog. */
 export async function listLegalCatalog(): Promise<LegalCatalogItem[]> {
   const { data } = await api.get<{ ok: boolean; documents?: LegalCatalogItem[] }>("/legal");
-  if (!data?.ok) throw new Error("Failed to load legal documents");
-  return Array.isArray(data.documents) ? data.documents : [];
+  if (!data?.ok || !Array.isArray(data.documents)) {
+    throw new Error("Failed to load legal documents");
+  }
+  return data.documents;
 }
 
 /** GET /legal/:slugOrKey — published document body. */

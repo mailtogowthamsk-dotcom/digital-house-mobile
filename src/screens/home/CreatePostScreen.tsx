@@ -1,3 +1,4 @@
+import { FeedPostComposer } from "./FeedPostComposer";
 import React, { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from "react";
 import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Image, Dimensions } from "react-native";
 import { AppKeyboardAvoidingView } from "../../components/ui/AppKeyboardAvoidingView";
@@ -131,6 +132,14 @@ function creationSourceForType(postType: string): "feed" | "jobs" | "marketplace
  * On success: go back (caller can refresh feed).
  */
 export function CreatePostScreen() {
+  const route = useRoute<RouteProp<RootStackParamList, "CreatePost">>();
+  if (!route.params?.editPostId && !LOCKED_MODULE_TYPES.has(String(route.params?.initialPostType).toUpperCase())) {
+    return <FeedPostComposer />;
+  }
+  return <ExistingPostEditor />;
+}
+
+function ExistingPostEditor() {
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<RootStackParamList, "CreatePost">>();
   const { colors } = useTheme();

@@ -282,10 +282,12 @@ export function MediaPreviewScreen() {
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
         <View style={styles.footerRow}>
-          <Pressable style={styles.ghostBtn} onPress={() => void pickReplacement()} disabled={busy}>
-            <Ionicons name="swap-horizontal" size={18} color="#fff" />
-            <Text style={styles.ghostBtnText}>Replace</Text>
-          </Pressable>
+          {!route.params?.cropOnly ? (
+            <Pressable style={styles.ghostBtn} onPress={() => void pickReplacement()} disabled={busy}>
+              <Ionicons name="swap-horizontal" size={18} color="#fff" />
+              <Text style={styles.ghostBtnText}>Replace</Text>
+            </Pressable>
+          ) : null}
           {asset.kind === "video" ? (
             <Pressable
               style={styles.ghostBtn}

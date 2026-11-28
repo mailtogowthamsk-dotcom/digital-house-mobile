@@ -43,6 +43,7 @@ import type { PostLiker } from "../../api/posts.api";
 import { useAuth } from "../../context/AuthContext";
 
 type Props = {
+  active: boolean;
   /** Extra bottom padding for floating tab bar */
   bottomInset?: number;
   /** Clearance under floating glass header */
@@ -53,7 +54,7 @@ type Props = {
  * Explore discovery panel — keyword + hashtag search over community posts.
  * Reuses PostCard / feed interactions. Designed to embed under Home tabs.
  */
-export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
+export function ExploreScreen({ active, bottomInset = 72, topInset = 0 }: Props) {
   const navigation = useNavigation<any>();
   const { colors } = useTheme();
   const { user: authUser } = useAuth();
@@ -65,6 +66,9 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
   const [likesPostId, setLikesPostId] = useState<string | null>(null);
   const [sharePost, setSharePost] = useState<PostSharePayload | null>(null);
   const resultsRef = useRef<PostCardData[]>([]);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const visiblePostId = useRef<string | null>(null);
   const commentPostIdRef = useRef<string | null>(null);
   const activeMediaSwitchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   commentPostIdRef.current = commentPost?.id ?? null;
@@ -75,7 +79,8 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
     minimumViewTime: 160
   }).current;
   const queueMediaWindow = useRef((id: string | null) => {
-    if (!id) return;
+    if (!activeRef.current || !id) return;
+    visiblePostId.current = id;
     const next = buildMediaWindow(id, resultsRef.current);
     const current = getFeedMediaFocus();
     if (
@@ -94,6 +99,7 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
     }
     activeMediaSwitchTimer.current = setTimeout(() => {
       activeMediaSwitchTimer.current = null;
+      if (!activeRef.current) return;
       setFeedMediaFocus(next);
       prefetchFeedVideosInWindow(next, resultsRef.current);
     }, 180);
@@ -109,6 +115,7 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
   // viewability threshold. Viewability alone would leave the old (off-screen) post active.
   const onExploreScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!active) return;
       if (e.nativeEvent.contentOffset.y > 24) {
         explore.noteUserScrolled();
       }
@@ -116,7 +123,7 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
         queueMediaWindow(resultsRef.current[0]?.id ?? null);
       }
     },
-    [explore.noteUserScrolled, queueMediaWindow]
+    [active, explore.noteUserScrolled, queueMediaWindow]
   );
 
   useEffect(
@@ -128,13 +135,14 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
 
   useEffect(() => {
     const items = explore.results;
-    if (!items.length) return;
+    if (!active || !items.length) return;
     const current = getFeedMediaFocus();
     if (current.activeId && items.some((p) => p.id === current.activeId)) return;
-    const next = buildMediaWindow(items[0]!.id, items);
+    const visiblePost = items.find((post) => post.id === visiblePostId.current);
+    const next = buildMediaWindow((visiblePost ?? items[0]!).id, items);
     setFeedMediaFocus(next);
     prefetchFeedVideosInWindow(next, items);
-  }, [explore.results]);
+  }, [active, explore.results]);
 
   useFocusEffect(
     useCallback(() => {
@@ -209,8 +217,16 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
   };
 
   const renderItem = useCallback(
-    ({ item }: { item: PostCardData }) => <FeedPostCardRow post={item} actionsRef={feedActionsRef} />,
-    []
+    ({ item }: { item: PostCardData }) => (
+      <FeedPostCardRow
+        post={item}
+        actionsRef={feedActionsRef}
+        isMediaActive={active ? undefined : false}
+        isMediaPreload={active ? undefined : false}
+        isMediaRetain={active ? undefined : false}
+      />
+    ),
+    [active]
   );
 
   const handleCommentCountChange = useCallback(
@@ -350,7 +366,8 @@ export function ExploreScreen({ bottomInset = 72, topInset = 0 }: Props) {
             </View>
           ) : null
         }
-        onEndReached={explore.loadMore}
+        onEndReached={active ? explore.loadMore : undefined}
+        scrollsToTop={active}
         onEndReachedThreshold={0.35}
         onScroll={onExploreScroll}
         scrollEventThrottle={FEED_FLATLIST_PERF.scrollEventThrottle}

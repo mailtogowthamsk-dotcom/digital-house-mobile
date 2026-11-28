@@ -830,7 +830,7 @@ export function ChatScreen() {
 
   if (loading) {
     return (
-      <View style={[styles.fill, { backgroundColor: colors.background }]}>
+      <View style={[styles.fill, { backgroundColor: colors.background }]} onLayout={layout.onLayout}>
         <ChatHeader
           title={name}
           avatarUri={otherAvatarUri}
@@ -850,7 +850,7 @@ export function ChatScreen() {
 
   if (loadError) {
     return (
-      <View style={[styles.fill, { backgroundColor: colors.background }]}>
+      <View style={[styles.fill, { backgroundColor: colors.background }]} onLayout={layout.onLayout}>
         <ChatHeader
           title={name}
           avatarUri={otherAvatarUri}
@@ -946,7 +946,7 @@ export function ChatScreen() {
         : " ";
 
   return (
-    <View style={[styles.fill, { backgroundColor: colors.background }]}>
+    <View style={[styles.fill, { backgroundColor: colors.background }]} onLayout={layout.onLayout}>
       <ChatPanel
         title={name}
         subtitle={presenceSubtitle}

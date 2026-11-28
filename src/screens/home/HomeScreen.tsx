@@ -9,9 +9,10 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
   Animated,
+  Keyboard,
   Platform
 } from "react-native";
-import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -131,9 +132,14 @@ export function HomeScreen() {
   const { toggleLike, addLike, toggleSave } = useFeedInteractions(updatePost);
   const navigateToPostAuthor = useNavigateToPostAuthor();
 
-  const [activeTab, setActiveTab] = useState<TabId>(
-    route.params?.tab === "explore" ? "explore" : "home"
-  );
+  const activeTab = route.params?.tab === "explore" ? "explore" : "home";
+  const showExplore = activeTab === "explore";
+  const focused = useIsFocused();
+  const showHomeMedia = focused && !showExplore;
+  const [exploreMounted, setExploreMounted] = useState(showExplore);
+  const homePaneActive = useRef(showHomeMedia);
+  homePaneActive.current = showHomeMedia;
+  const visibleFeedPost = useRef<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [adRefreshKey, setAdRefreshKey] = useState(0);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
@@ -155,7 +161,8 @@ export function HomeScreen() {
     minimumViewTime: 120
   }).current;
   const queueMediaWindow = useRef((activeId: string | null) => {
-    if (!activeId) return;
+    if (!homePaneActive.current || !activeId) return;
+    visibleFeedPost.current = activeId;
     const next = buildMediaWindow(activeId, feedItemsRef.current);
     const current = getFeedMediaFocus();
     if (
@@ -178,12 +185,14 @@ export function HomeScreen() {
     // Hysteresis — slow reverse scroll used to thrash active↔retain and freeze the UI.
     activeMediaSwitchTimer.current = setTimeout(() => {
       activeMediaSwitchTimer.current = null;
+      if (!homePaneActive.current) return;
       setFeedMediaFocus(next);
       prefetchFeedVideosInWindow(next, feedItemsRef.current);
     }, 180);
   }).current;
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: Array<{ item: PostCardData; isViewable: boolean; index: number | null }> }) => {
+      if (!homePaneActive.current) return;
       const { activeId } = pickActiveAndPreloadPostIds(viewableItems, feedItemsRef.current);
       queueMediaWindow(activeId);
       const visibleIds = viewableItems
@@ -218,16 +227,21 @@ export function HomeScreen() {
   feedItemsRef.current = feedItems;
 
   useEffect(() => {
+    if (showExplore) {
+      setExploreMounted(true);
+    }
+    if (!showHomeMedia) return;
     if (!feedItems.length) {
       clearFeedMediaFocus();
       return;
     }
     const current = getFeedMediaFocus();
     if (current.activeId && feedItems.some((p) => p.id === current.activeId)) return;
-    const next = buildMediaWindow(feedItems[0]!.id, feedItems);
+    const visiblePost = feedItems.find((post) => post.id === visibleFeedPost.current);
+    const next = buildMediaWindow((visiblePost ?? feedItems[0]!).id, feedItems);
     setFeedMediaFocus(next);
     prefetchFeedVideosInWindow(next, feedItems);
-  }, [feedItems]);
+  }, [feedItems, showExplore, showHomeMedia]);
 
   const welcomeUser = useMemo(
     () =>
@@ -310,20 +324,15 @@ export function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      const tab = route.params?.tab;
-      if (tab === "explore" || tab === "home") {
-        setActiveTab(tab);
-      }
-      if (focusRefreshRef.current) {
-        // Soft re-entry: reuse bootstrap / TTL (force: false). Do not fan out summary+stories.
+      // Replacing a paginated feed on tab return clamps its saved scroll offset.
+      if (focusRefreshRef.current && feedItemsRef.current.length === 0) {
         void refetchAll({ force: false });
-      } else {
-        focusRefreshRef.current = true;
       }
+      focusRefreshRef.current = true;
       return () => {
         pauseAllFeedVideos();
       };
-    }, [route.params?.tab, refetchAll])
+    }, [refetchAll])
   );
 
   useAppResume(() => {
@@ -364,17 +373,17 @@ export function HomeScreen() {
     }
     if (tab === "home" || tab === "explore") {
       if (tab !== activeTab) {
-        // Switching feed panes: drop active players so the other pane starts clean.
+        Keyboard.dismiss();
+        // Release media playback before showing the other pane.
         clearFeedMediaFocus();
         pauseAllFeedVideos();
+        navigation.setParams({ tab });
       }
-      setActiveTab(tab);
       return;
     }
     // Leaving to Messages / Profile / etc. — pause but keep active id for resume.
-    if (tab !== activeTab) {
-      pauseAllFeedVideos();
-    }
+    Keyboard.dismiss();
+    pauseAllFeedVideos();
     handleMainTabPress(navigation, activeTab, tab);
   };
 
@@ -393,6 +402,7 @@ export function HomeScreen() {
   }, [navigation]);
   const onFeedScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!homePaneActive.current) return;
       const y = e.nativeEvent.contentOffset.y;
       const dy = y - lastScrollY.current;
       lastScrollY.current = y;
@@ -508,7 +518,14 @@ export function HomeScreen() {
   const renderFeedItem = useCallback(
     ({ item, index }: { item: PostCardData; index: number }) => (
       <>
-        <FeedPostCardRow post={item} actionsRef={feedActionsRef} fullWidth />
+        <FeedPostCardRow
+          post={item}
+          actionsRef={feedActionsRef}
+          fullWidth
+          isMediaActive={showHomeMedia ? undefined : false}
+          isMediaPreload={showHomeMedia ? undefined : false}
+          isMediaRetain={showHomeMedia ? undefined : false}
+        />
         {index === 0 ? (
           <>
             <PlatformAnnouncementCard />
@@ -525,7 +542,7 @@ export function HomeScreen() {
         ) : null}
       </>
     ),
-    [sponsorRowIndex, adRefreshKey, showWelcomeCard, welcomeUser]
+    [sponsorRowIndex, adRefreshKey, showWelcomeCard, welcomeUser, showHomeMedia]
   );
 
   const keyExtractor = useCallback((item: PostCardData) => item.id, []);
@@ -571,6 +588,7 @@ export function HomeScreen() {
       StyleSheet.create({
         container: { flex: 1, backgroundColor: colors.background },
         feedList: { flex: 1, backgroundColor: "transparent" },
+        inactivePane: { opacity: 0 },
         headerPad: { paddingHorizontal: PADDING },
         section: { marginBottom: SECTION_MARGIN },
         feedSkeleton: { marginBottom: 0 },
@@ -736,7 +754,7 @@ export function HomeScreen() {
           </Pressable>
           <Pressable
             style={s.exploreButton}
-            onPress={() => setActiveTab("explore")}
+            onPress={() => navigation.setParams({ tab: "explore" })}
             accessibilityRole="button"
           >
             <Text style={s.exploreText}>Explore</Text>
@@ -767,43 +785,63 @@ export function HomeScreen() {
 
       <PlatformBannerStrip />
 
-      {activeTab === "explore" ? (
-        <ExploreScreen bottomInset={exploreBottomPad} topInset={listTopPad} />
-      ) : (
-        <FlatList
-          ref={listRef}
-          style={s.feedList}
-          data={feedItems}
-          renderItem={renderFeedItem}
-          keyExtractor={keyExtractor}
-          ListHeaderComponent={listHeader}
-          keyboardShouldPersistTaps="handled"
-          overScrollMode={Platform.OS === "android" ? "never" : undefined}
-          ListFooterComponent={ListFooterComponent}
-          ListEmptyComponent={ListEmptyComponent}
-          onEndReached={loadMoreFeed}
-          onEndReachedThreshold={0.35}
-          onScroll={onFeedScroll}
-          scrollEventThrottle={FEED_FLATLIST_PERF.scrollEventThrottle}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-          removeClippedSubviews={FEED_FLATLIST_PERF.removeClippedSubviews}
-          maxToRenderPerBatch={FEED_FLATLIST_PERF.maxToRenderPerBatch}
-          windowSize={FEED_FLATLIST_PERF.windowSize}
-          updateCellsBatchingPeriod={FEED_FLATLIST_PERF.updateCellsBatchingPeriod}
-          initialNumToRender={FEED_FLATLIST_PERF.initialNumToRender}
-          contentContainerStyle={feedContentStyle}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.primary}
-              progressViewOffset={listTopPad}
+      <View style={s.feedList}>
+        <View
+          style={[StyleSheet.absoluteFill, showExplore && s.inactivePane]}
+          pointerEvents={showExplore ? "none" : "auto"}
+          accessibilityElementsHidden={showExplore}
+          importantForAccessibility={showExplore ? "no-hide-descendants" : "auto"}
+        >
+          <FlatList
+            ref={listRef}
+            style={s.feedList}
+            data={feedItems}
+            renderItem={renderFeedItem}
+            keyExtractor={keyExtractor}
+            ListHeaderComponent={listHeader}
+            keyboardShouldPersistTaps="handled"
+            overScrollMode={Platform.OS === "android" ? "never" : undefined}
+            ListFooterComponent={ListFooterComponent}
+            ListEmptyComponent={ListEmptyComponent}
+            onEndReached={showExplore ? undefined : loadMoreFeed}
+            scrollsToTop={!showExplore}
+            onEndReachedThreshold={0.35}
+            onScroll={onFeedScroll}
+            scrollEventThrottle={FEED_FLATLIST_PERF.scrollEventThrottle}
+            onViewableItemsChanged={onViewableItemsChanged}
+            viewabilityConfig={viewabilityConfig}
+            removeClippedSubviews={FEED_FLATLIST_PERF.removeClippedSubviews}
+            maxToRenderPerBatch={FEED_FLATLIST_PERF.maxToRenderPerBatch}
+            windowSize={FEED_FLATLIST_PERF.windowSize}
+            updateCellsBatchingPeriod={FEED_FLATLIST_PERF.updateCellsBatchingPeriod}
+            initialNumToRender={FEED_FLATLIST_PERF.initialNumToRender}
+            contentContainerStyle={feedContentStyle}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={colors.primary}
+                progressViewOffset={listTopPad}
+              />
+            }
+          />
+        </View>
+        {exploreMounted || showExplore ? (
+          <View
+            style={[StyleSheet.absoluteFill, !showExplore && s.inactivePane]}
+            pointerEvents={showExplore ? "auto" : "none"}
+            accessibilityElementsHidden={!showExplore}
+            importantForAccessibility={showExplore ? "auto" : "no-hide-descendants"}
+          >
+            <ExploreScreen
+              active={focused && showExplore}
+              bottomInset={exploreBottomPad}
+              topInset={listTopPad}
             />
-          }
-        />
-      )}
+          </View>
+        ) : null}
+      </View>
 
       {commentPost ? (
         <CommentSheet
@@ -835,7 +873,6 @@ export function HomeScreen() {
       <BottomTabBar
         activeTab={activeTab}
         onTabPress={onTabPress}
-        messageCount={summary?.unreadMessagesCount ?? 0}
         bottomInset={insets.bottom}
       />
     </View>

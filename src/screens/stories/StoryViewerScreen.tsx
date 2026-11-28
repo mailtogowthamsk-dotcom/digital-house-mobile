@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   TextInput,
   Platform,
+  useWindowDimensions,
   Keyboard
 } from "react-native";
 import { Image } from "expo-image";
@@ -49,7 +50,7 @@ import {
   resolveCachedStoryMediaUri,
   StoryMediaUnauthorizedError
 } from "../../utils/storyMediaCache";
-import { useKeyboardHeight } from "../../hooks/useKeyboardHeight";
+import { useKeyboardWindowOverlap } from "../../hooks/useKeyboardHeight";
 import { emitStoriesChanged } from "../../utils/storiesEvents";
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
@@ -163,10 +164,9 @@ export function StoryViewerScreen() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const markedRef = useRef<Set<number>>(new Set());
   const deletingRef = useRef(false);
-  /** Android IME often under-reports; stack modal + edge-to-edge needs extra lift. */
-  const keyboardOverlap = useKeyboardHeight();
-  const androidImeExtra = Platform.OS === "android" && keyboardOverlap > 0 ? 28 : 0;
-  const replyLift = keyboardOverlap + androidImeExtra;
+  const { width, height } = useWindowDimensions();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const { keyboardVisible, overlap } = useKeyboardWindowOverlap(width, viewportHeight || height);
 
   const group: StoryGroup | undefined = liveGroups[groupIndex];
   const story = group?.stories[storyIndex];
@@ -555,7 +555,12 @@ export function StoryViewerScreen() {
   const isTextStory = story.media_type === "text";
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      onLayout={Platform.OS === "android"
+        ? (event) => setViewportHeight(event.nativeEvent.layout.height)
+        : undefined}
+    >
       {!mediaReady || (!isTextStory && !playUri) ? (
         <ActivityIndicator color="#fff" style={styles.mediaLoader} />
       ) : isTextStory ? (
@@ -639,9 +644,8 @@ export function StoryViewerScreen() {
           style={[
             styles.bottomBar,
             {
-              // Absolute overlay: lift by measured keyboard overlap (+ Android IME chrome).
-              bottom: replyLift,
-              paddingBottom: replyLift > 0 ? 14 : Math.max(insets.bottom, 12)
+              bottom: replyOpen ? overlap : 0,
+              paddingBottom: replyOpen && keyboardVisible ? 14 : Math.max(insets.bottom, 12)
             }
           ]}
         >

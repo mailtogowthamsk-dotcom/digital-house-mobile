@@ -34,6 +34,7 @@ type GoogleNativeModule = {
     }) => void;
     hasPlayServices: (opts?: { showPlayServicesUpdateDialog?: boolean }) => Promise<boolean>;
     signIn: () => Promise<unknown>;
+    signOut: () => Promise<void>;
     getTokens: () => Promise<{ idToken: string | null }>;
   };
   statusCodes: {
@@ -98,7 +99,7 @@ function useWebGoogleAuth(clientIds: {
   webClientId: string;
   iosClientId: string;
   androidClientId: string;
-}) {
+}, selectAccount: boolean) {
   const redirectUri = useMemo(
     () =>
       makeRedirectUri({
@@ -118,7 +119,8 @@ function useWebGoogleAuth(clientIds: {
       webClientId,
       iosClientId,
       androidClientId,
-      redirectUri
+      redirectUri,
+      selectAccount
     },
     { scheme: APP_SCHEME }
   );
@@ -157,7 +159,7 @@ function useWebGoogleAuth(clientIds: {
   return { signInWeb, webReady: !!request && !!clientIds.webClientId };
 }
 
-export function useGoogleSignIn() {
+export function useGoogleSignIn(selectAccount = false) {
   const clientIds = readClientIds();
   const { webClientId, iosClientId, androidClientId } = clientIds;
   const configured = !!webClientId;
@@ -173,7 +175,7 @@ export function useGoogleSignIn() {
     webClientId,
     iosClientId,
     androidClientId
-  });
+  }, selectAccount);
 
   useEffect(() => {
     if (!configured || IS_EXPO_GO || !useNativeSignIn || !nativeModule) {
@@ -202,6 +204,7 @@ export function useGoogleSignIn() {
       if (Platform.OS === "android") {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
+      if (selectAccount) await GoogleSignin.signOut();
       const result = await GoogleSignin.signIn();
       if (!isSuccessResponse(result)) {
         return null;
@@ -232,7 +235,7 @@ export function useGoogleSignIn() {
         Platform.OS === "android" ? `${message} ${ANDROID_GOOGLE_SETUP_HINT}` : message
       );
     }
-  }, [nativeModule, webClientId]);
+  }, [nativeModule, selectAccount, webClientId]);
 
   const signIn = useCallback(async (): Promise<string | null> => {
     if (IS_EXPO_GO) {

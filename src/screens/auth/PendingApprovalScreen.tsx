@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
   TextInput,
   ScrollView
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image as ExpoImage } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -41,6 +43,7 @@ export function PendingApprovalScreen({ navigation }: any) {
   const { width, height } = useWindowDimensions();
   const logoSize = Math.min(width * 0.24, height * 0.12, 88);
   const { refreshSession, signOut, user } = useAuth();
+  const userId = user?.id;
   const [refreshing, setRefreshing] = useState(false);
   const [referralStatus, setReferralStatus] = useState<string>("NOT_PROVIDED");
   const [canSubmitReferral, setCanSubmitReferral] = useState(false);
@@ -50,7 +53,7 @@ export function PendingApprovalScreen({ navigation }: any) {
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
 
   const loadReferral = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     try {
       const info = await getOwnReferralStatus();
       setReferralStatus(info.status);
@@ -59,7 +62,7 @@ export function PendingApprovalScreen({ navigation }: any) {
     } catch {
       /* pending users still see the review copy */
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     void loadReferral();
@@ -72,14 +75,26 @@ export function PendingApprovalScreen({ navigation }: any) {
     }
     setRefreshing(true);
     try {
-      await refreshSession();
-      await loadReferral();
+      await refreshSession({ requireFresh: true });
+      if (navigation.isFocused()) await loadReferral();
     } catch {
       appAlert("Could not refresh status", "Please try again in a moment.");
     } finally {
       setRefreshing(false);
     }
   }, [refreshSession, user, navigation, loadReferral]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!userId) return;
+      const timer = setInterval(() => {
+        if (AppState.currentState === "active") {
+          void refreshSession({ requireFresh: true }).catch(() => {});
+        }
+      }, 60_000);
+      return () => clearInterval(timer);
+    }, [refreshSession, userId])
+  );
 
   const onSubmitReferral = useCallback(async () => {
     const code = referralCode.trim();

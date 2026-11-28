@@ -1,4 +1,4 @@
-import React, { Component, useState, type ErrorInfo, type ReactNode } from "react";
+import React, { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   View,
   Text,
@@ -6,13 +6,14 @@ import {
   Pressable,
   Platform,
   ScrollView,
+  TextInput,
   Image,
   useWindowDimensions,
   ActivityIndicator,
   Keyboard,
-  StatusBar,
-  KeyboardAvoidingView
+  StatusBar
 } from "react-native";
+import { useKeyboardWindowOverlap } from "../../hooks/useKeyboardHeight";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { googleAuth, loginRequest } from "../../api/auth.api";
 import { getAuthErrorMessage, sanitizeUserFacingError } from "../../api/client";
@@ -114,6 +115,10 @@ function LoginScreenInner({ navigation }: any) {
       const idToken = await getGoogleToken();
       if (!idToken) return;
       const result = await googleAuth(idToken);
+      if ("registrationRequired" in result) {
+        navigation.navigate("Registration", { googleEmail: result.email });
+        return;
+      }
       await signIn(result.accessToken, result.user);
     } catch (e: unknown) {
       const err = e as { response?: { status?: number; data?: { message?: string } }; message?: string };
@@ -180,6 +185,40 @@ function LoginScreenBody({
 }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const { keyboardVisible, overlap } = useKeyboardWindowOverlap(width, viewportHeight || height);
+  const androidOverlap = Platform.OS === "android" ? overlap : 0;
+  const scrollRef = useRef<ScrollView>(null);
+  const formRef = useRef<View>(null);
+  const scrollOffset = useRef(0);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || !keyboardVisible) return;
+
+    // Let the native viewport finish resizing before measuring the email form.
+    const timer = setTimeout(() => {
+      const scroll = scrollRef.current;
+      const form = formRef.current;
+      const input = TextInput.State.currentlyFocusedInput();
+      if (!scroll || !form || !input || !navigation.isFocused()) return;
+
+      scroll.getNativeScrollRef()?.measureInWindow((_x, viewportTop, _width, viewportHeight) => {
+        form.measureInWindow((_formX, formTop, _formWidth, formHeight) => {
+          if (!Keyboard.isVisible() || !navigation.isFocused()) return;
+          const visibleHeight = viewportHeight - androidOverlap;
+          const visibleBottom = viewportTop + visibleHeight - spacing.md;
+          const hiddenHeight = formTop + formHeight - visibleBottom;
+          const scrollDistance = Math.min(hiddenHeight, formTop - viewportTop);
+          if (scrollDistance > 0) {
+            scroll.scrollTo({ y: scrollOffset.current + scrollDistance, animated: false });
+          }
+        });
+      });
+    }, 80);
+
+    return () => clearTimeout(timer);
+  }, [androidOverlap, keyboardVisible, navigation, viewportHeight]);
+
   const logoSize = Math.min(width * 0.24, height * 0.12, 88);
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
@@ -226,21 +265,25 @@ function LoginScreenBody({
     }
   };
 
-  /**
-   * Android already uses softwareKeyboardLayoutMode:"resize". Extra keyboard
-   * padding (AppKeyboardAvoidingView androidPad) double-shrinks the viewport and
-   * leaves a blank band above the IME — especially in Expo Go. Keep the
-   * same visible Login UI; only avoid double inset. iOS still needs KAV padding.
-   */
   const scroll = (
     <ScrollView
+      ref={scrollRef}
       style={s.keyboard}
+      onScroll={(event) => {
+        scrollOffset.current = event.nativeEvent.contentOffset.y;
+      }}
+      scrollEventThrottle={16}
       contentContainerStyle={[
         s.scrollContent,
-        { paddingTop: insets.top + spacing.sm, paddingBottom: insets.bottom + spacing.xl }
+        {
+          paddingTop: insets.top + spacing.sm,
+          paddingBottom: keyboardVisible && Platform.OS === "android"
+            ? spacing.md + androidOverlap
+            : insets.bottom + spacing.xl
+        }
       ]}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
+      keyboardDismissMode={Platform.OS === "android" ? "none" : "on-drag"}
       showsVerticalScrollIndicator={false}
       automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
     >
@@ -293,40 +336,42 @@ function LoginScreenBody({
         <Text style={s.existingLabel}>Sign in with email</Text>
         <Text style={s.emailHelper}>Enter your email to receive a one-time password.</Text>
 
-        <Input
-          placeholder="Email"
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-          autoCorrect={false}
-          variant="onWhite"
-          editable={!loading}
-          leftIcon={<Ionicons name="mail-outline" size={ICON_SIZE} color={ICON_COLOR} />}
-        />
+        <View ref={formRef} collapsable={false}>
+          <Input
+            placeholder="Email"
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            autoCorrect={false}
+            variant="onWhite"
+            editable={!loading}
+            leftIcon={<Ionicons name="mail-outline" size={ICON_SIZE} color={ICON_COLOR} />}
+          />
 
-        {shownMsg ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[s.message, shownMsg.includes("sent") ? s.messageSuccess : s.messageError]}
+          {shownMsg ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[s.message, shownMsg.includes("sent") ? s.messageSuccess : s.messageError]}
+            >
+              {shownMsg}
+            </Text>
+          ) : null}
+
+          <Pressable
+            style={({ pressed }) => [s.loginBtn, pressed && s.btnPressed, loading && s.btnDisabled]}
+            onPress={onSend}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Send OTP"
           >
-            {shownMsg}
-          </Text>
-        ) : null}
-
-        <Pressable
-          style={({ pressed }) => [s.loginBtn, pressed && s.btnPressed, loading && s.btnDisabled]}
-          onPress={onSend}
-          disabled={loading}
-          accessibilityRole="button"
-          accessibilityLabel="Send OTP"
-        >
-          {loading ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={s.loginBtnText}>Send OTP</Text>
-          )}
-        </Pressable>
+            {loading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={s.loginBtnText}>Send OTP</Text>
+            )}
+          </Pressable>
+        </View>
 
         <Pressable
           style={({ pressed }) => [s.registerWrap, pressed && { opacity: 0.8 }]}
@@ -352,13 +397,14 @@ function LoginScreenBody({
       />
       <LinearGradient colors={LANDING_GRADIENT} style={StyleSheet.absoluteFill} pointerEvents="none" />
       <StatusBar translucent backgroundColor="transparent" barStyle="dark-content" />
-      {Platform.OS === "ios" ? (
-        <KeyboardAvoidingView style={s.keyboard} behavior="padding" keyboardVerticalOffset={0}>
-          {scroll}
-        </KeyboardAvoidingView>
-      ) : (
-        <View style={s.keyboard}>{scroll}</View>
-      )}
+      <View
+        style={s.keyboard}
+        onLayout={Platform.OS === "android"
+          ? (event) => setViewportHeight(event.nativeEvent.layout.height)
+          : undefined}
+      >
+        {scroll}
+      </View>
     </View>
   );
 }

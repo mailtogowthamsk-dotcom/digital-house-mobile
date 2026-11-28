@@ -1,6 +1,6 @@
 export type RootStackParamList = {
   Landing: undefined;
-  Registration: undefined;
+  Registration: { googleEmail?: string; gender?: "Male" | "Female" } | undefined;
   PendingApproval: undefined;
   RegistrationCorrection: undefined;
   Rejected: { message?: string };
@@ -35,6 +35,8 @@ export type RootStackParamList = {
     mode?: "create" | "replace";
     /** When false, picker replacement is images-only (marketplace / stories). */
     allowVideo?: boolean;
+    /** Review this attachment without opening a second media picker. */
+    cropOnly?: boolean;
     /** Stories use 9:16 crop frame by default. */
     defaultCropRatio?: import("../media/cropTypes").CropRatioId;
   } | undefined;

@@ -3,8 +3,10 @@
  * Tab ids / handlers unchanged.
  */
 
-import React, { memo, useMemo } from "react";
+import React, { memo, useCallback, useMemo } from "react";
 import { View, Text, StyleSheet, Pressable, Platform } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
+import { useNotifications } from "../../context/NotificationContext";
 import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../../theme/ThemeContext";
@@ -36,17 +38,21 @@ const DOCK_H_PAD = 12;
 type BottomTabBarProps = {
   activeTab: TabId;
   onTabPress: (tab: TabId) => void;
-  messageCount?: number;
   bottomInset?: number;
 };
 
 function BottomTabBarInner({
   activeTab,
   onTabPress,
-  messageCount = 0,
   bottomInset = 0
 }: BottomTabBarProps) {
   const { colors, mode } = useTheme();
+  const { unreadMessages: messageCount, refreshUnreadMessages } = useNotifications();
+  useFocusEffect(
+    useCallback(() => {
+      void refreshUnreadMessages();
+    }, [refreshUnreadMessages])
+  );
   const tabsWithBadge = useMemo(
     () =>
       TABS.map((tab) =>

@@ -1,12 +1,13 @@
-import React, { type ReactNode } from "react";
+import React, { useState, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle
 } from "react-native";
-import { useKeyboardHeight } from "../../hooks/useKeyboardHeight";
+import { useKeyboardWindowOverlap } from "../../hooks/useKeyboardHeight";
 
 type Props = {
   children: ReactNode;
@@ -14,7 +15,7 @@ type Props = {
   keyboardVerticalOffset?: number;
   /**
    * When true (default), Android pads only by leftover after adjustResize.
-   * useKeyboardHeight is resize-safe (0 until window shrink is observed).
+   * Uses the wrapper's measured height to account for any resize.
    */
   androidPad?: boolean;
 };
@@ -33,17 +34,21 @@ export function AppKeyboardAvoidingView({
   keyboardVerticalOffset = 0,
   androidPad = true
 }: Props) {
-  const keyboardHeight = useKeyboardHeight();
-  const androidInset =
-    androidPad && Platform.OS === "android" && keyboardHeight > 0 ? keyboardHeight : 0;
+  const { width, height } = useWindowDimensions();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const { overlap } = useKeyboardWindowOverlap(width, viewportHeight || height);
+  const shouldPadAndroid = androidPad && Platform.OS === "android";
 
   return (
     <KeyboardAvoidingView
       style={style}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       keyboardVerticalOffset={keyboardVerticalOffset}
+      onLayout={shouldPadAndroid
+        ? (event) => setViewportHeight(event.nativeEvent.layout.height)
+        : undefined}
     >
-      <View style={{ flex: 1, paddingBottom: androidInset }}>{children}</View>
+      <View style={{ flex: 1, paddingBottom: shouldPadAndroid ? overlap : 0 }}>{children}</View>
     </KeyboardAvoidingView>
   );
 }

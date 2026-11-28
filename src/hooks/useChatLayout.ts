@@ -1,6 +1,7 @@
-import { Platform, useWindowDimensions } from "react-native";
+import { useCallback, useState } from "react";
+import { Platform, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeyboardHeight, useKeyboardScreenHeight } from "./useKeyboardHeight";
+import { useKeyboardWindowOverlap } from "./useKeyboardHeight";
 
 /** Phone < 768 | Tablet split 768–1023 | Desktop split 1024+ */
 const TABLET_MIN = 768;
@@ -9,9 +10,14 @@ const DESKTOP_MIN = 1024;
 export function useChatLayout() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const keyboardHeight = useKeyboardHeight();
-  /** Visibility must use full IME signal — Android leftover is often 0 after resize. */
-  const imeHeight = useKeyboardScreenHeight();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    setViewportHeight(event.nativeEvent.layout.height);
+  }, []);
+  const { keyboardVisible, overlap: chatKeyboardInset } = useKeyboardWindowOverlap(
+    width,
+    viewportHeight || height
+  );
 
   const isPhone = width < TABLET_MIN;
   const isTablet = width >= TABLET_MIN && width < DESKTOP_MIN;
@@ -24,20 +30,6 @@ export function useChatLayout() {
   const fontSize = width < 360 ? 12 : 13;
   const titleSize = isPhone ? 16 : 17;
 
-  const keyboardVisible = Platform.OS === "ios" ? keyboardHeight > 0 : imeHeight > 0;
-
-  /**
-   * Lift the composer above the keyboard without moving the header.
-   *
-   * Android: app.json has softwareKeyboardLayoutMode "resize". The window
-   * already shrinks under the IME, so the composer at the bottom of the
-   * flex column is already above the keyboard. Any marginBottom here
-   * double-counts and creates the blank gap. Always 0 on Android.
-   *
-   * iOS: keyboard overlays — pad by full keyboard height.
-   */
-  const chatKeyboardInset = Platform.OS === "ios" ? keyboardHeight : 0;
-
   const composerPaddingBottom = keyboardVisible
     ? 8
     : Math.max(insets.bottom, Platform.OS === "ios" ? 8 : 6);
@@ -45,8 +37,8 @@ export function useChatLayout() {
   return {
     width,
     height,
+    onLayout: Platform.OS === "android" ? onLayout : undefined,
     insets,
-    keyboardHeight,
     keyboardVisible,
     isPhone,
     isTablet,

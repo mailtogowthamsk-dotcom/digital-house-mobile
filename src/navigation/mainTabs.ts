@@ -7,7 +7,7 @@ import type { TabId } from "../components/home/BottomTabBar";
 import { openMessagesInbox } from "./openMessages";
 
 type NavLike = {
-  navigate: (name: string, params?: object) => void;
+  navigate: (name: string, params?: object, options?: { pop?: boolean }) => void;
   getState?: () =>
     | {
         routes: { name: string; key?: string }[];
@@ -37,12 +37,12 @@ export function handleMainTabPress(
       onSameHomeTab?.();
       return;
     }
-    navigation.navigate("Home", { tab: "home" });
+    navigation.navigate("Home", { tab: "home" }, { pop: true });
     return;
   }
 
   if (tab === "explore") {
-    navigation.navigate("Home", { tab: "explore" });
+    navigation.navigate("Home", { tab: "explore" }, { pop: true });
     return;
   }
 

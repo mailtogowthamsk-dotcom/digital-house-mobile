@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeyboardComposerInset } from "../../hooks/useKeyboardHeight";
+import { useKeyboardWindowOverlap } from "../../hooks/useKeyboardHeight";
 import * as ImagePicker from "expo-image-picker";
 import { useVideoPlayer, VideoView } from "expo-video";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -72,7 +72,9 @@ function LocalVideoPreview({ uri }: { uri: string }) {
 export function CreateStoryScreen() {
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const { keyboardVisible, overlap } = useKeyboardWindowOverlap(width, viewportHeight || height);
   const { colors } = useTheme();
   const scrollRef = useRef<ScrollView>(null);
   const [localUri, setLocalUri] = useState<string | null>(null);
@@ -85,7 +87,6 @@ export function CreateStoryScreen() {
   const [progress, setProgress] = useState(0);
   const [caption, setCaption] = useState("");
   const [captionFocused, setCaptionFocused] = useState(false);
-  const { inset: keyboardInset } = useKeyboardComposerInset(captionFocused);
   const postingRef = useRef(false);
   const tempTrimUriRef = useRef<string | null>(null);
   const captionInputRef = useRef<TextInput>(null);
@@ -445,18 +446,21 @@ export function CreateStoryScreen() {
     }
   }, [localUri, kind, durationSec, mimeType, fileSize, caption, navigation, openTrim]);
 
-  const keyboardOpen = keyboardInset > 0 || captionFocused;
+  const keyboardOpen = keyboardVisible || captionFocused;
   // Text stories shrink the card. Photo/video stay a fixed frame — resizing the
   // native surface when the keyboard opens paints a full-screen white layer.
   const compactPreview = kind === "text" && keyboardOpen;
   const canPost =
     kind === "text" ? caption.trim().length > 0 : Boolean(localUri && kind);
-  // Leftover keyboard overlap after any window resize. Chat uses the same inset.
-  const keyboardLift = Math.min(keyboardInset, Math.round(windowHeight * 0.5));
-  const composerPad = keyboardLift > 0 ? 8 : Math.max(insets.bottom, 12);
+  const composerPad = keyboardVisible ? 8 : Math.max(insets.bottom, 12);
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+    <View
+      style={[styles.root, { backgroundColor: colors.background, paddingTop: insets.top }]}
+      onLayout={Platform.OS === "android"
+        ? (event) => setViewportHeight(event.nativeEvent.layout.height)
+        : undefined}
+    >
         <View style={[styles.top, { borderBottomColor: colors.border }]}>
           <HeaderBackButton onPress={() => navigation.goBack()} />
           <Text style={[styles.title, { color: colors.text }]}>Add Story</Text>
@@ -639,7 +643,7 @@ export function CreateStoryScreen() {
           style={[
             styles.composer,
             {
-              marginBottom: keyboardLift,
+              marginBottom: overlap,
               paddingBottom: composerPad,
               borderTopColor: colors.border,
               backgroundColor: colors.background

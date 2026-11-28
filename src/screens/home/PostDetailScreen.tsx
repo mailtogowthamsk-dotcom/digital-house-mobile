@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo } from "react";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -9,7 +9,9 @@ import {
   RefreshControl,
   Linking,
   Modal,
-  TextInput
+  TextInput,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent
 } from "react-native";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -27,6 +29,7 @@ import {
 import type { PostDetailResponse, PostLiker } from "../../api/posts.api";
 import { getErrorStatus } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
+import { PostAttachmentCarousel } from "../../components/home/PostAttachmentCarousel";
 import { PostMedia } from "../../components/home/PostMedia";
 import { MarketplaceGallery } from "../../components/marketplace/MarketplaceGallery";
 import { AvatarImage } from "../../components/ui/AvatarImage";
@@ -93,6 +96,19 @@ export function PostDetailScreen() {
   const postId = route.params?.postId;
 
   const [post, setPost] = useState<PostDetailResponse | null>(null);
+  const mediaBounds = useRef({ top: 0, height: 0 });
+  const viewport = useRef({ top: 0, height: 0 });
+  const [carouselVisible, setCarouselVisible] = useState(false);
+  const checkCarouselVisibility = () => {
+    const media = mediaBounds.current;
+    const window = viewport.current;
+    setCarouselVisible(media.height > 0 && media.top + media.height > window.top &&
+      media.top < window.top + window.height);
+  };
+  const onDetailScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    viewport.current = { top: event.nativeEvent.contentOffset.y, height: event.nativeEvent.layoutMeasurement.height };
+    checkCarouselVisibility();
+  };
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [liking, setLiking] = useState(false);
@@ -1076,6 +1092,12 @@ export function PostDetailScreen() {
       <ScrollView
         style={s.container}
         contentContainerStyle={s.content}
+        scrollEventThrottle={16}
+        onScroll={post.media_attachments && post.media_attachments.length > 1 ? onDetailScroll : undefined}
+        onLayout={(event) => {
+          viewport.current.height = event.nativeEvent.layout.height;
+          checkCarouselVisibility();
+        }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[colors.primary]} />
         }
@@ -1133,7 +1155,7 @@ export function PostDetailScreen() {
         </View>
 
         <View style={s.body}>
-          <Text style={s.title}>{post.title}</Text>
+          {!post.caption_only ? <Text style={s.title}>{post.title}</Text> : null}
           {post.post_type === "JOB" ? (
             <View style={s.listingFacts}>
               {post.job_company ? (
@@ -1888,7 +1910,15 @@ export function PostDetailScreen() {
           </View>
         ) : null}
 
-        {post.post_type === "MARKETPLACE" &&
+        {post.media_attachments && post.media_attachments.length > 1 ? (
+          <View style={s.mediaWrap} onLayout={(event) => {
+            const { y, height } = event.nativeEvent.layout;
+            mediaBounds.current = { top: y, height };
+            checkCarouselVisibility();
+          }}>
+            <PostAttachmentCarousel items={post.media_attachments} active={carouselVisible} />
+          </View>
+        ) : post.post_type === "MARKETPLACE" &&
         ((post.marketplace_gallery && post.marketplace_gallery.length > 0) || post.media_url) ? (
           <View style={s.mediaWrap}>
             <MarketplaceGallery

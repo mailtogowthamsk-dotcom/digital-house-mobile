@@ -196,10 +196,11 @@ const PostMediaInner = React.forwardRef<FeedVideoPlayerHandle, PostMediaProps>(
     }, [imageUri]);
 
     const imageHeight = useMemo(() => {
+      if (heightProp != null) return heightProp;
       const ratio = aspectRatio ?? DEFAULT_FEED_ASPECT_RATIO;
       const natural = imageWidth * ratio;
       return Math.round(Math.min(Math.max(natural, imageWidth * 0.45), maxImageHeight));
-    }, [aspectRatio, imageWidth, maxImageHeight]);
+    }, [aspectRatio, heightProp, imageWidth, maxImageHeight]);
 
     const youtubeHeight = feedMode ? videoFrameHeight : heightProp ?? 220;
     const videoHeight = feedMode ? videoFrameHeight : heightProp ?? videoFrameHeight;

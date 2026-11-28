@@ -8,14 +8,16 @@ const APPROVED_MESSAGE =
 
 const GENERIC_MESSAGE = "Please sign in with OTP or Google to continue.";
 
-let pendingMessage: string | null = null;
+let pendingNotice: { title: string; message: string } | null = null;
 
 export function markApprovalReauthRequired(approved: boolean): void {
-  pendingMessage = approved ? APPROVED_MESSAGE : GENERIC_MESSAGE;
+  pendingNotice = approved
+    ? { title: "Account approved", message: APPROVED_MESSAGE }
+    : { title: "Sign in required", message: GENERIC_MESSAGE };
 }
 
-export function consumeApprovalReauthMessage(): string | null {
-  const message = pendingMessage;
-  pendingMessage = null;
-  return message;
+export function consumeApprovalReauthNotice() {
+  const notice = pendingNotice;
+  pendingNotice = null;
+  return notice;
 }

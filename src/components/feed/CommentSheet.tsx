@@ -26,8 +26,8 @@ import { trackFeedAction } from "../../utils/feedAnalytics";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing, radius } from "../../theme/spacing";
 import { textFieldCompact } from "../../theme/textField";
-import { useModalKeyboardPad } from "../../hooks/useModalKeyboardPad";
-import { ModalKeyboardAvoiding } from "../ui/ModalKeyboardAvoiding";
+import { useKeyboardScreenHeight } from "../../hooks/useKeyboardHeight";
+import { AppKeyboardAvoidingView } from "../ui/AppKeyboardAvoidingView";
 
 type Props = {
   visible: boolean;
@@ -198,7 +198,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
   const loadGenRef = useRef(0);
   const showInitialSpinnerRef = useRef(true);
   const { height: windowHeight } = useWindowDimensions();
-  const { keyboardHeight, keyboardOpen } = useModalKeyboardPad();
+  const keyboardOpen = useKeyboardScreenHeight() > 0;
 
   const fetchComments = useCallback(
     async (sortMode: "newest" | "top", options?: { silent?: boolean }) => {
@@ -346,25 +346,19 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
     [handleReply, handleEdit, handleDelete]
   );
 
-  /**
-   * Shrink sheet so it fits above the keyboard. Android lift is applied by
-   * ModalKeyboardAvoiding (marginBottom); iOS uses KeyboardAvoidingView padding.
-   */
-  const availableHeight = keyboardOpen
-    ? Math.max(windowHeight - keyboardHeight - insets.top - 8, 260)
-    : Math.min(windowHeight * 0.78, 620);
-  const sheetHeight = availableHeight;
-  const composerBottomPad = keyboardOpen ? spacing.sm : Math.max(insets.bottom, spacing.md);
+  const sheetHeight = Math.min(windowHeight * 0.78, 620);
+  const composerBottomPad = keyboardOpen ? 0 : Math.max(insets.bottom, spacing.md);
 
   const s = useMemo(
     () =>
       StyleSheet.create({
         overlay: {
           flex: 1,
-          backgroundColor: "rgba(0,0,0,0.5)",
-          justifyContent: "flex-end"
+          backgroundColor: "rgba(0,0,0,0.5)"
         },
+        dock: { flex: 1, justifyContent: "flex-end" },
         sheet: {
+          flexShrink: 1,
           backgroundColor: colors.surface,
           borderTopLeftRadius: radius.xl,
           borderTopRightRadius: radius.xl,
@@ -389,6 +383,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           paddingHorizontal: spacing.lg,
           paddingBottom: spacing.md
         },
+        compactHeader: { paddingBottom: spacing.xs },
         headerText: { flex: 1, marginRight: spacing.md },
         title: { fontSize: 17, fontWeight: "700", color: colors.text },
         subtitle: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
@@ -407,6 +402,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           paddingHorizontal: spacing.lg,
           paddingBottom: spacing.md
         },
+        compactSortRow: { paddingBottom: spacing.sm },
         sortChip: {
           paddingHorizontal: spacing.md,
           paddingVertical: 7,
@@ -452,6 +448,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           paddingTop: spacing.sm,
           paddingHorizontal: spacing.lg
         },
+        compactComposer: { paddingTop: spacing.xs, paddingHorizontal: spacing.md },
         contextBanner: {
           flexDirection: "row",
           alignItems: "center",
@@ -478,6 +475,8 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           color: colors.text,
           backgroundColor: colors.surface
         },
+        compactInput: { minHeight: 44, maxHeight: 88, paddingHorizontal: spacing.md },
+        compactInputActive: { borderColor: colors.primary },
         sendBtn: {
           width: 44,
           height: 44,
@@ -562,17 +561,17 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
       initialLoading ? (
         <ActivityIndicator style={{ marginVertical: spacing.xxxl }} color={colors.primary} />
       ) : (
-        <View style={{ alignItems: "center", paddingVertical: spacing.xxxl }}>
-          <Ionicons name="chatbubble-outline" size={40} color={colors.textSecondary} style={{ opacity: 0.5 }} />
-          <Text style={[s.listEmpty, { paddingTop: spacing.md, paddingBottom: 0 }]}>
+        <View style={{ alignItems: "center", paddingVertical: keyboardOpen ? spacing.sm : spacing.xxxl }}>
+          <Ionicons name="chatbubble-outline" size={keyboardOpen ? 26 : 40} color={colors.textSecondary} style={{ opacity: 0.5 }} />
+          <Text style={[s.listEmpty, { paddingTop: keyboardOpen ? spacing.xs : spacing.md, paddingBottom: 0 }]}>
             No comments yet
           </Text>
-          <Text style={[s.listEmpty, { paddingTop: 4, fontSize: 12 }]}>
+          <Text style={[s.listEmpty, { paddingTop: 4, paddingBottom: keyboardOpen ? 0 : spacing.xxxl, fontSize: 12 }]}>
             Be the first to share your thoughts
           </Text>
         </View>
       ),
-    [initialLoading, colors.primary, colors.textSecondary, s.listEmpty]
+    [initialLoading, keyboardOpen, colors.primary, colors.textSecondary, s.listEmpty]
   );
 
   const canSend = !!text.trim() && !submitting;
@@ -594,16 +593,16 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
       onRequestClose={handleRequestClose}
       statusBarTranslucent
     >
-      <View style={s.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close comments" />
-
-        <ModalKeyboardAvoiding>
+      {/* Android's native Modal already resizes for the keyboard. */}
+      <AppKeyboardAvoidingView style={s.overlay} androidPad={false}>
+        <View style={[s.dock, { paddingTop: insets.top }]} pointerEvents="box-none">
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close comments" />
           <View style={[s.sheet, { height: sheetHeight }]}>
             <View style={s.handleWrap}>
               <View style={s.handle} />
             </View>
 
-            <View style={s.header}>
+            <View style={[s.header, keyboardOpen && s.compactHeader]}>
               <View style={s.headerText}>
                 <Text style={s.title}>Comments</Text>
                 <Text style={s.subtitle} numberOfLines={1}>
@@ -620,7 +619,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               </Pressable>
             </View>
 
-            <View style={s.sortRow}>
+            <View style={[s.sortRow, keyboardOpen && s.compactSortRow]}>
               {(["newest", "top"] as const).map((mode) => (
                 <Pressable
                   key={mode}
@@ -661,7 +660,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               ) : null}
             </View>
 
-            <View style={[s.composer, { paddingBottom: composerBottomPad }]}>
+            <View style={[s.composer, keyboardOpen && s.compactComposer, { paddingBottom: composerBottomPad }]}>
               {actionError ? (
                 <Pressable style={s.errorBanner} onPress={() => setActionError(null)}>
                   <Ionicons name="alert-circle-outline" size={18} color={colors.error} />
@@ -697,7 +696,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               <View style={s.inputRow}>
                 <TextInput
                   ref={inputRef}
-                  style={s.input}
+                  style={[s.input, keyboardOpen && s.compactInput, keyboardOpen && !pendingDelete && s.compactInputActive]}
                   placeholder={
                     editing ? "Edit your comment…" : replyTo ? "Write a reply…" : "Add a comment…"
                   }
@@ -713,6 +712,8 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
                     canSend && s.sendBtnActive,
                     !canSend && s.sendBtnDisabled
                   ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={editing ? "Save comment" : replyTo ? "Send reply" : "Send comment"}
                   onPress={submit}
                   disabled={!canSend}
                   hitSlop={8}
@@ -770,8 +771,8 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               </Pressable>
             ) : null}
           </View>
-        </ModalKeyboardAvoiding>
-      </View>
+        </View>
+      </AppKeyboardAvoidingView>
     </Modal>
   );
 }

@@ -1,12 +1,15 @@
+import { isAxiosError } from "axios";
 import { api } from "./client";
 import type { LegalAcceptance, LegalAcceptanceStatus } from "./legal.api";
 
 export type RegisterPayload = {
   fullName: string;
   username: string;
-  gender?: string | null;
+  gender: string;
   dob?: string | null;
   email: string;
+  emailVerificationProof?: string;
+  googleIdToken?: string;
   mobile?: string | null;
   occupation?: string | null;
   fatherName?: string | null;
@@ -21,8 +24,58 @@ export type RegisterPayload = {
   referralCode?: string | null;
 };
 
-export async function register(payload: RegisterPayload) {
-  const { data } = await api.post("/auth/register", payload);
+export async function checkRegistrationUsername(username: string, resume: boolean): Promise<boolean> {
+  const endpoint = resume ? "/auth/resume-registration" : "/auth/registration";
+  const { data } = await api.get<{ available: boolean }>(`${endpoint}/username-availability`, {
+    params: { username }
+  });
+  if (typeof data?.available !== "boolean") throw new Error("Invalid username availability response.");
+  return data.available;
+}
+
+export async function checkRegistrationContacts(email: string, mobile: string, resume: boolean) {
+  const endpoint = resume ? "/auth/resume-registration" : "/auth/registration";
+  const { data } = await api.post<{ emailConflict: boolean; mobileConflict: boolean }>(
+    `${endpoint}/contact-availability`,
+    { email, mobile }
+  );
+  if (typeof data?.emailConflict !== "boolean" || typeof data?.mobileConflict !== "boolean") {
+    throw new Error("Invalid contact availability response.");
+  }
+  return data;
+}
+
+export async function checkGoogleRegistration(idToken: string) {
+  const { data } = await api.post<{ email: string; requiresEmailOtp: boolean }>(
+    "/auth/registration/google",
+    { idToken }
+  );
+  if (typeof data.email !== "string" || typeof data.requiresEmailOtp !== "boolean") {
+    throw new Error("Could not verify the selected Google account.");
+  }
+  return data;
+}
+
+export async function requestRegistrationEmailCode(email: string) {
+  const { data } = await api.post<{ retryAfterSeconds: number }>(
+    "/auth/registration/email-code",
+    { email },
+    { timeout: 55_000 }
+  );
+  return data;
+}
+
+export async function verifyRegistrationEmailCode(email: string, otp: string) {
+  const { data } = await api.post<{ proof: string; expiresInSeconds: number }>(
+    "/auth/registration/verify-email",
+    { email, otp }
+  );
+  return data;
+}
+
+export async function register(payload: RegisterPayload, resume = false) {
+  const endpoint = resume ? "/auth/resume-registration" : "/auth/register";
+  const { data } = await api.post(endpoint, payload);
   const payloadOut = data as {
     ok: boolean;
     message: string;
@@ -118,7 +171,32 @@ export type GoogleAuthResponse = {
   needsProfileCompletion: boolean;
 };
 
-export async function googleAuth(idToken: string): Promise<GoogleAuthResponse> {
+type GoogleRegistrationRequired = {
+  registrationRequired: true;
+  email: string;
+};
+
+export async function googleAuth(
+  idToken: string
+): Promise<GoogleAuthResponse | GoogleRegistrationRequired> {
+  try {
+    return await requestGoogleSignIn(idToken);
+  } catch (error) {
+    if (isAxiosError<{ code?: string; email?: string }>(error)) {
+      const response = error.response;
+      if (
+        response?.status === 404 &&
+        response.data?.code === "GOOGLE_REGISTRATION_REQUIRED" &&
+        typeof response.data.email === "string"
+      ) {
+        return { registrationRequired: true, email: response.data.email };
+      }
+    }
+    throw error;
+  }
+}
+
+async function requestGoogleSignIn(idToken: string): Promise<GoogleAuthResponse> {
   const { data } = await api.post<{
     ok?: boolean;
     message?: string;
@@ -184,16 +262,21 @@ export async function getLinkedAccounts(): Promise<LinkedAccountsResponse> {
   return data;
 }
 
-export async function getMe(): Promise<MeUser> {
+export async function getMe() {
   const { data } = await api.get<{
     ok: boolean;
     user: MeUser;
     legal?: LegalAcceptanceStatus;
+    accessToken?: string;
+    registrationUpgrade?: boolean;
+    requiresSignIn?: boolean;
   }>("/auth/me");
   if (!data.ok || !data.user) throw new Error("Failed to load profile");
   return {
-    ...data.user,
-    legal: data.legal ?? data.user.legal ?? null
+    user: { ...data.user, legal: data.legal ?? data.user.legal ?? null },
+    accessToken: data.accessToken,
+    registrationUpgrade: data.registrationUpgrade === true,
+    requiresSignIn: data.requiresSignIn === true
   };
 }
 

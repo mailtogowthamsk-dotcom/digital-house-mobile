@@ -31,7 +31,7 @@ export function RootNavigator() {
       <Stack.Screen
         name="OtpVerify"
         component={OtpVerifyScreen}
-        options={{ headerShown: false, contentStyle: { backgroundColor: "transparent" } }}
+        options={{ headerShown: false, animation: "none", contentStyle: { backgroundColor: "#FCF8EF" } }}
       />
       <Stack.Screen name="Home" component={HomeScreen} options={{ title: "Digital House" }} />
     </Stack.Navigator>

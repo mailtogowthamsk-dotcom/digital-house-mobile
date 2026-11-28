@@ -7,7 +7,16 @@ export type PostAuthor = {
   verified: boolean;
 };
 
+export type PostAttachment = {
+  url: string;
+  mediaType: "image" | "video";
+  thumbnailUrl: string | null;
+  videoDuration: number | null;
+};
+
 export type PostDetailResponse = {
+  caption_only?: boolean;
+  media_attachments?: PostAttachment[];
   id: number;
   user_id: number;
   post_type: string;
@@ -103,6 +112,8 @@ export type CommentsResponse = {
 };
 
 export type CreatePostPayload = {
+  attachment_ids?: number[];
+  create_request_id?: string;
   post_type: string;
   /** Distinguishes Home Feed composer from Jobs / Marketplace / Helping Hands. */
   creation_source?: "feed" | "jobs" | "marketplace" | "helping_hands";

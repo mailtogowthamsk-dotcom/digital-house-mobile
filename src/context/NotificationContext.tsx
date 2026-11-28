@@ -16,6 +16,7 @@ import { subscribeNotifications } from "../realtime/notificationsRealtime";
 import { InAppNotificationBanner } from "../components/notifications/InAppNotificationBanner";
 import { useAuth } from "./AuthContext";
 import { setBadgeCount } from "../services/pushNotifications";
+import { getUnreadMessageCount } from "../api/messages.api";
 import { subscribeStartupUnreadCounts } from "../utils/startupUnreadSeed";
 
 type BannerState = {
@@ -24,6 +25,8 @@ type BannerState = {
 
 type NotificationContextValue = {
   counts: UnreadCounts;
+  unreadMessages: number;
+  refreshUnreadMessages: () => Promise<void>;
   refreshCounts: () => Promise<void>;
   setCounts: (counts: UnreadCounts) => void;
   dismissBanner: () => void;
@@ -41,7 +44,25 @@ const defaultCounts: UnreadCounts = {
 const NotificationContext = createContext<NotificationContextValue | null>(null);
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
-  const { status } = useAuth();
+  const { status, user } = useAuth();
+  const accountId = status === "home" ? user?.id : undefined;
+  const activeAccount = useRef(accountId);
+  activeAccount.current = accountId;
+  const [messageBadge, setMessageBadge] = useState<{ accountId: number; count: number } | null>(null);
+  const unreadMessages = messageBadge && messageBadge.accountId === accountId ? messageBadge.count : 0;
+  const unreadMessageRequest = useRef(0);
+  const refreshUnreadMessages = useCallback(async () => {
+    if (accountId == null) return;
+    const request = ++unreadMessageRequest.current;
+    try {
+      const count = await getUnreadMessageCount();
+      if (activeAccount.current === accountId && unreadMessageRequest.current === request) {
+        setMessageBadge({ accountId, count });
+      }
+    } catch {
+      // Keep the last successful count while offline.
+    }
+  }, [accountId]);
   const [counts, setCounts] = useState<UnreadCounts>(defaultCounts);
   const [banner, setBanner] = useState<BannerState>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,7 +110,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       },
       onCounts: (next) => setCounts(next)
     });
-  }, [status]);
+  }, [status, refreshUnreadMessages]);
 
   const dismissBanner = useCallback(() => {
     if (bannerTimer.current) clearTimeout(bannerTimer.current);
@@ -97,8 +118,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const value = useMemo(
-    () => ({ counts, refreshCounts, setCounts, dismissBanner }),
-    [counts, refreshCounts, dismissBanner]
+    () => ({ counts, unreadMessages, refreshUnreadMessages, refreshCounts, setCounts, dismissBanner }),
+    [counts, unreadMessages, refreshUnreadMessages, refreshCounts, dismissBanner]
   );
 
   return (

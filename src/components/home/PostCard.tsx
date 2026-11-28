@@ -1,3 +1,4 @@
+import { PostAttachmentCarousel } from "./PostAttachmentCarousel";
 /**
  * Content-first feed post — Instagram-style video (full-bleed + overlay header).
  */
@@ -33,6 +34,8 @@ export type PostCardData = {
   imageUriFallbacks?: string[];
   /** Marketplace / help multi-photo gallery (feed swipe). */
   galleryUrls?: string[];
+  captionOnly?: boolean;
+  mediaAttachments?: import("../../api/posts.api").PostAttachment[];
   mediaType?: "image" | "video" | "none" | string | null;
   thumbnailUrl?: string | null;
   videoDuration?: number | null;
@@ -151,7 +154,8 @@ function PostCardInner({
   const glowScale = useRef(new Animated.Value(0)).current;
   const glowOpacity = useRef(new Animated.Value(0.6)).current;
 
-  const video = isVideoPost(post);
+  const carousel = post.mediaAttachments && post.mediaAttachments.length > 1 ? post.mediaAttachments : null;
+  const video = !carousel && isVideoPost(post);
   const isJob = (post.postType || "").toLowerCase() === "job";
   const isMarketplace = (post.postType || "").toLowerCase() === "marketplace";
   const isHelp = (post.postType || "").toLowerCase() === "help request";
@@ -435,11 +439,11 @@ function PostCardInner({
     />
   ) : null;
 
-  const hasVisualMedia = hasImage || video;
+  const hasVisualMedia = !!carousel || hasImage || video;
   const compactMediaFooter = fullWidth && hasVisualMedia;
   const caption = (
     <PostCaption
-      title={post.title}
+      title={post.captionOnly ? undefined : post.title}
       description={post.description}
       maxLines={hasVisualMedia ? 2 : 3}
       compact={compactMediaFooter || (!fullWidth && hasVisualMedia)}
@@ -512,7 +516,13 @@ function PostCardInner({
         <View>
           {heartLayer}
           {header}
-          {post.galleryUrls && post.galleryUrls.length > 1 ? (
+          {carousel ? (
+            <View style={s.mediaPad}>
+              <View style={s.mediaClip}>
+                <PostAttachmentCarousel items={carousel} active={isMediaActive} onRequestPlay={onRequestPlay} />
+              </View>
+            </View>
+          ) : post.galleryUrls && post.galleryUrls.length > 1 ? (
             <View style={s.mediaPad}>
               <View style={s.mediaClip}>
                 {/* Outside Pressable so horizontal swipe is not swallowed by double-tap handler. */}
@@ -629,7 +639,7 @@ export const PostCard = memo(PostCardInner, (prev, next) => {
   ) {
     return false;
   }
-  if (!isVideoPost(a)) return true;
+  if (!isVideoPost(a) && !a.mediaAttachments?.some((item) => item.mediaType === "video")) return true;
   return (
     prev.isMediaActive === next.isMediaActive &&
     prev.isMediaPreload === next.isMediaPreload &&

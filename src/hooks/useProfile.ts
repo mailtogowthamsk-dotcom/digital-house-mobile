@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { getProfile } from "../api/profile.api";
 import type { ProfileMeResponse } from "../api/profile.api";
-import { getErrorStatus } from "../api/client";
+import { getAuthErrorMessage, getErrorStatus } from "../api/client";
 
 export type ProfileError = { message: string; status?: number };
 
@@ -18,7 +18,7 @@ export function useProfile() {
       setProfile(data);
     } catch (e) {
       const status = getErrorStatus(e);
-      const message = (e as any)?.response?.data?.message ?? "Failed to load profile";
+      const message = getAuthErrorMessage(e);
       setError({ message, status });
     } finally {
       setLoading(false);

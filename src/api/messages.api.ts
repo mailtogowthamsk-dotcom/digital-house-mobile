@@ -253,6 +253,11 @@ export async function deleteMessage(messageId: number): Promise<MessageDeletion>
   return res.data.deletion;
 }
 
+export async function getUnreadMessageCount(): Promise<number> {
+  const { data } = await api.get<{ count: number }>("/messages/unread-count");
+  return data.count;
+}
+
 export async function markRead(otherUserId: number) {
   const res = await api.post<{ ok: true; readAt: string }>(`/messages/with/${otherUserId}/read`);
   return res.data.readAt;

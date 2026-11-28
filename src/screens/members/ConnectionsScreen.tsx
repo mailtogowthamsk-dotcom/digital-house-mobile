@@ -7,13 +7,13 @@ import { spacing } from "../../theme/spacing";
 import {
   acceptConnectionRequest,
   listConnectionRequests,
-  listConnections,
   rejectConnectionRequest,
   type ConnectionItem
 } from "../../api/connections.api";
 import { getImageUrl } from "../../api/client";
 import { AvatarImage } from "../../components/ui/AvatarImage";
 import { formatUsername } from "../../utils/username";
+import { useConnectedMembers } from "../../hooks/useConnectedMembers";
 import { appAlert } from "../../utils/appAlert";
 
 type Tab = "requests" | "connections";
@@ -77,22 +77,16 @@ export function ConnectionsScreen() {
   const { colors } = useTheme();
   const [tab, setTab] = useState<Tab>("requests");
   const [requests, setRequests] = useState<ConnectionItem[]>([]);
-  const [connections, setConnections] = useState<ConnectionItem[]>([]);
+  const connected = useConnectedMembers(tab === "connections");
   const [loading, setLoading] = useState(true);
   const [actingId, setActingId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [reqs, conns] = await Promise.all([
-        listConnectionRequests(),
-        listConnections()
-      ]);
-      setRequests(reqs);
-      setConnections(conns);
+      setRequests(await listConnectionRequests());
     } catch {
       setRequests([]);
-      setConnections([]);
     } finally {
       setLoading(false);
     }
@@ -144,7 +138,8 @@ export function ConnectionsScreen() {
     ]);
   };
 
-  const data = tab === "requests" ? requests : connections;
+  const showingConnections = tab === "connections";
+  const data = showingConnections ? connected.members : requests;
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -152,7 +147,7 @@ export function ConnectionsScreen() {
         <View style={[styles.tabs, { backgroundColor: colors.surfaceElevated }]} accessibilityRole="tablist">
           {CONNECTION_TABS.map(({ id, label }) => {
             const selected = tab === id;
-            const count = id === "requests" ? requests.length : connections.length;
+            const count = id === "requests" ? requests.length : 0;
             const color = selected ? colors.primary : colors.textSecondary;
             return (
               <Pressable
@@ -177,8 +172,12 @@ export function ConnectionsScreen() {
           })}
         </View>
 
-        {loading ? (
+        {(showingConnections ? connected.loading : loading) ? (
           <ActivityIndicator style={styles.loader} color={colors.primary} accessibilityLabel="Loading connections" />
+        ) : showingConnections && connected.error ? (
+          <Pressable style={styles.empty} onPress={connected.reload} accessibilityRole="button">
+            <Text style={{ color: colors.text }}>{connected.error} Tap to retry.</Text>
+          </Pressable>
         ) : data.length === 0 ? (
           <View style={[styles.empty, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceElevated }]}>
@@ -201,7 +200,19 @@ export function ConnectionsScreen() {
             ItemSeparatorComponent={() => (
               <View style={[styles.separator, { backgroundColor: colors.border }]} />
             )}
+            key={tab}
             keyExtractor={(item) => String(item.id)}
+            onEndReached={showingConnections && !connected.loadMoreError ? connected.loadMore : undefined}
+            onEndReachedThreshold={0.4}
+            ListFooterComponent={showingConnections ? (
+              connected.loadingMore ? (
+                <ActivityIndicator style={styles.loader} color={colors.primary} accessibilityLabel="Loading more connections" />
+              ) : connected.loadMoreError ? (
+                <Pressable style={styles.actionBtn} onPress={connected.loadMore} accessibilityRole="button">
+                  <Text style={{ color: colors.primary }}>Retry loading more</Text>
+                </Pressable>
+              ) : null
+            ) : null}
             renderItem={({ item }) => (
               <ConnectionRow
                 item={item}

@@ -34,7 +34,7 @@ import { handleMainTabPress } from "../../navigation/mainTabs";
 
 /** Profile Screen – overview + links to My Posts / My Activity screens. */
 export function ProfileScreen() {
-  const { signOut, user } = useAuth();
+  const { refreshSession, signOut, user } = useAuth();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const { colors } = useTheme();
@@ -123,18 +123,10 @@ export function ProfileScreen() {
   );
 
   useEffect(() => {
-    if (!error) return;
-    const status = error.status;
-    if (status === 401) {
-      signOut().then(() => {
-        navigation.reset({ index: 0, routes: [{ name: "Landing" }] });
-      });
-      return;
-    }
-    if (status === 403) {
-      navigation.reset({ index: 0, routes: [{ name: "PendingApproval" }] });
-    }
-  }, [error, navigation, signOut]);
+    if (error?.status !== 401 && error?.status !== 403) return;
+    // The shared auth gate uses the current account status to choose a route.
+    void refreshSession().catch(() => {});
+  }, [error, refreshSession]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -274,8 +266,6 @@ export function ProfileScreen() {
   }
 
   if (error && !profile) {
-    const isAuthError = error.status === 401 || error.status === 403;
-    if (isAuthError) return null;
     return (
       <View style={[s.container, s.centered]}>
         <View style={s.errorIconWrap}>
