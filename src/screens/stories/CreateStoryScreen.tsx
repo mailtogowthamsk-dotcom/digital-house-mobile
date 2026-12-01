@@ -92,6 +92,15 @@ export function CreateStoryScreen() {
   const captionInputRef = useRef<TextInput>(null);
 
   useEffect(() => {
+    if (kind !== "text") return;
+    // Commit the compact text editor before asking the native keyboard to open.
+    const frame = requestAnimationFrame(() => {
+      if (navigation.isFocused()) captionInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [kind, navigation]);
+
+  useEffect(() => {
     return () => {
       const uri = tempTrimUriRef.current;
       tempTrimUriRef.current = null;
@@ -182,6 +191,7 @@ export function CreateStoryScreen() {
 
   const pick = useCallback(async (want: StoryPickKind) => {
     if (want === "text") {
+      setCaptionFocused(true);
       setKind("text");
       setLocalUri(null);
       setDurationSec(null);
@@ -531,7 +541,6 @@ export function CreateStoryScreen() {
                   multiline
                   textAlign="center"
                   textAlignVertical="center"
-                  autoFocus
                   blurOnSubmit={false}
                   onFocus={onCaptionFocus}
                   onBlur={onCaptionBlur}

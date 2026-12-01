@@ -6,6 +6,7 @@ import {
   Pressable,
   Modal,
   FlatList,
+  Keyboard,
   TextInput,
   ViewStyle,
   useWindowDimensions
@@ -14,8 +15,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { spacing, radius } from "../../theme/spacing";
 import { TEXT_FIELD_MIN_HEIGHT, settingsField, textFieldCompact } from "../../theme/textField";
-import { ModalKeyboardAvoiding } from "./ModalKeyboardAvoiding";
-import { useModalKeyboardPad } from "../../hooks/useModalKeyboardPad";
+import { AppKeyboardAvoidingView } from "./AppKeyboardAvoidingView";
+import { useKeyboardScreenHeight } from "../../hooks/useKeyboardHeight";
 import { useTheme } from "../../theme/ThemeContext";
 
 type DropdownProps = {
@@ -57,7 +58,7 @@ export function Dropdown({
   const [query, setQuery] = useState("");
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const { keyboardHeight, keyboardOpen } = useModalKeyboardPad();
+  const keyboardOpen = useKeyboardScreenHeight() > 0;
 
   const compact = variant === "compact";
   const forceLightField = variant === "light";
@@ -75,15 +76,14 @@ export function Dropdown({
   }, [options, query]);
 
   const estimatedListH = Math.min(
-    (filtered.length + (compact && allowClear ? 1 : 0)) * (compact ? 50 : 56) + (searchable ? 64 : 0) + 88,
+    (options.length + (allowClear ? 1 : 0)) * (compact ? 50 : 56) + (searchable ? 64 : 0) + 88,
     Math.round(windowHeight * 0.72)
   );
-  const sheetHeight = keyboardOpen
-    ? Math.max(windowHeight - keyboardHeight - Math.max(insets.top, 12) - 8, 280)
-    : Math.max(240, Math.min(estimatedListH + Math.max(insets.bottom, 12), Math.round(windowHeight * 0.72)));
-  const sheetBottomPad = keyboardOpen ? spacing.sm : Math.max(insets.bottom, 16);
+  const sheetHeight = Math.max(240, Math.min(estimatedListH + Math.max(insets.bottom, 12), Math.round(windowHeight * 0.72)));
+  const sheetBottomPad = keyboardOpen ? 0 : Math.max(insets.bottom, 16);
 
   const close = () => {
+    if (searchable) Keyboard.dismiss();
     setOpen(false);
     setQuery("");
   };
@@ -140,20 +140,20 @@ export function Dropdown({
         onRequestClose={close}
         statusBarTranslucent
       >
-        <View style={[s.overlay, { backgroundColor: colors.overlay }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss" />
-          <ModalKeyboardAvoiding>
-            <Pressable
+        {/* Android Modal already resizes for the keyboard. */}
+        <AppKeyboardAvoidingView style={[s.overlay, { backgroundColor: colors.overlay }]} androidPad={false}>
+          <View style={[s.dock, { paddingTop: insets.top }]} pointerEvents="box-none">
+            <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss" />
+            <View
               style={[
                 s.sheet,
                 {
-                  height: sheetHeight,
+                  height: keyboardOpen ? "100%" : sheetHeight,
                   paddingBottom: sheetBottomPad,
                   backgroundColor: sheetBg,
                   borderColor: sheetBorder
                 }
               ]}
-              onPress={(e) => e.stopPropagation()}
             >
               <View style={s.handleWrap}>
                 <View style={[s.handle, { backgroundColor: colors.textMuted }]} />
@@ -191,10 +191,12 @@ export function Dropdown({
                     value={query}
                     onChangeText={setQuery}
                     placeholder={forceSearchable ? "Search username" : "Search Tamil or English"}
+                    accessibilityLabel={forceSearchable ? "Search username" : "Search options"}
                     placeholderTextColor={colors.textMuted}
                     style={[s.searchInput, compact && s.searchInputCompact, { color: titleColor }]}
                     autoCorrect={false}
                     autoCapitalize="none"
+                    returnKeyType="search"
                   />
                   {query ? (
                     <Pressable onPress={() => setQuery("")} hitSlop={8}>
@@ -210,7 +212,7 @@ export function Dropdown({
                 data={filtered}
                 keyExtractor={(item, index) => `${item.value}-${index}`}
                 keyboardShouldPersistTaps="handled"
-                keyboardDismissMode="on-drag"
+                keyboardDismissMode="none"
                 ItemSeparatorComponent={() => <View style={{ height: compact ? 4 : 8 }} />}
                 ListHeaderComponent={
                   allowClear ? (
@@ -298,9 +300,9 @@ export function Dropdown({
                   );
                 }}
               />
-            </Pressable>
-          </ModalKeyboardAvoiding>
-        </View>
+            </View>
+          </View>
+        </AppKeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -327,11 +329,10 @@ const s = StyleSheet.create({
   optionCompact: { minHeight: 44, paddingVertical: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
   searchRowCompact: { minHeight: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
   searchInputCompact: { minHeight: 42, paddingVertical: 6 },
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end"
-  },
+  overlay: { flex: 1 },
+  dock: { flex: 1, justifyContent: "flex-end" },
   sheet: {
+    flexShrink: 1,
     width: "100%",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,

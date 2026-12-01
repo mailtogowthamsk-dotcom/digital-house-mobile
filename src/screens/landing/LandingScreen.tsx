@@ -457,7 +457,7 @@ const s = StyleSheet.create({
   secondaryBtn: {
     width: "100%",
     minHeight: 44,
-    marginTop: 3,
+    marginTop: 8,
     borderRadius: 28,
     backgroundColor: "#FFFFFF",
     borderWidth: 1,

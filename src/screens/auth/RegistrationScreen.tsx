@@ -26,7 +26,8 @@ import {
   type RegisterPayload
 } from "../../api/auth.api";
 import { getAuthErrorMessage } from "../../api/client";
-import { getLocations, getKulams, getMasterItems, masterItemsToDropdown } from "../../api/options.api";
+import { getKulams, getMasterItems, masterItemsToDropdown } from "../../api/options.api";
+import { useRegistrationDistricts } from "../../hooks/useRegistrationDistricts";
 import { uploadOptimizedImage } from "../../utils/mediaUpload";
 import { setToken } from "../../storage/token.storage";
 import { canResumeGoogleRegistration } from "../../auth/registrationStatusGuard";
@@ -40,7 +41,7 @@ import { Image as ExpoImage } from "expo-image";
 import { fonts } from "../../theme/fonts";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { spacing } from "../../theme/spacing";
-import { GENDER_OPTIONS, LOCATION_OPTIONS, KULAM_OPTIONS } from "./registrationOptions";
+import { GENDER_OPTIONS, KULAM_OPTIONS } from "./registrationOptions";
 import { RegistrationGenderSelector } from "./RegistrationGenderSelector";
 import { ensureMediaLibraryRead } from "../../permissions";
 import { normalizeMobile } from "../../utils/registrationFields";
@@ -66,7 +67,7 @@ const ICON_SIZE = 20;
 const REQUIRED_FIELDS = [
   ["photo", "fullName", "username", "gender", "fatherName"],
   ["email", "mobile"],
-  ["address", "location", "kulam"]
+  ["address", "location", "taluk", "kulam"]
 ] as const;
 type RequiredField = (typeof REQUIRED_FIELDS)[number][number];
 
@@ -220,14 +221,16 @@ export function RegistrationScreen({ navigation, route }: any) {
   const [fatherName, setFatherName] = useState("");
   const [address, setAddress] = useState("");
   const [workStudyDetails, setWorkStudyDetails] = useState("");
-  const [location, setLocation] = useState("");
+  const {
+    district: location, taluk, districtOptions, talukOptions, validTaluk,
+    selectDistrict, setTaluk, error: districtLoadError, retry: retryDistricts
+  } = useRegistrationDistricts();
   const [kulam, setKulam] = useState("");
   const [referralCode, setReferralCode] = useState("");
   const [photoLocalUri, setPhotoLocalUri] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const registrationRef = useRef<Awaited<ReturnType<typeof registerApi>> | null>(null);
   const uploadedPhotoRef = useRef<{ uri: string; storageKey: string } | null>(null);
-  const [locationOptions, setLocationOptions] = useState<{ label: string; value: string }[]>(LOCATION_OPTIONS);
   const [kulamOptions, setKulamOptions] = useState<{ label: string; value: string }[]>(KULAM_OPTIONS);
   const [occupationOptions, setOccupationOptions] = useState<{ label: string; value: string }[]>([]);
   const [legalDocs, setLegalDocs] = useState(REGISTRATION_LEGAL_LINKS);
@@ -239,15 +242,11 @@ export function RegistrationScreen({ navigation, route }: any) {
     let cancelled = false;
     (async () => {
       try {
-        const [locations, kulams, occupations] = await Promise.all([
-          getLocations(),
+        const [kulams, occupations] = await Promise.all([
           getKulams(),
           getMasterItems("OCCUPATION")
         ]);
         if (!cancelled) {
-          if (locations.length > 0) {
-            setLocationOptions(locations.map((l) => ({ label: l.name, value: l.name })));
-          }
           if (kulams.length > 0) {
             setKulamOptions(kulams.map((k) => ({ label: k.displayName || k.name, value: k.name })));
           }
@@ -257,7 +256,6 @@ export function RegistrationScreen({ navigation, route }: any) {
         }
       } catch {
         if (!cancelled) {
-          setLocationOptions(LOCATION_OPTIONS);
           setKulamOptions(KULAM_OPTIONS);
         }
       }
@@ -357,6 +355,7 @@ export function RegistrationScreen({ navigation, route }: any) {
     mobile: normalizedMobile ? undefined : "Enter a valid 10-digit Indian mobile number.",
     address: address.trim() ? undefined : "Enter your address.",
     location: location.trim() ? undefined : "Select your district.",
+    taluk: validTaluk ? undefined : "Select your taluk.",
     kulam: kulam.trim() ? undefined : "Select your Kulam."
   };
 
@@ -503,6 +502,7 @@ export function RegistrationScreen({ navigation, route }: any) {
         address: address.trim(),
         workStudyDetails: workStudyDetails.trim() || null,
         location: location.trim(),
+        taluk,
         kulam: kulam.trim(),
         ...(referralCode.trim() ? { referralCode: referralCode.trim().toUpperCase() } : {}),
         ...(legalAcceptances.length ? { legalAcceptances } : {})
@@ -925,17 +925,37 @@ export function RegistrationScreen({ navigation, route }: any) {
                   style={{ minHeight: 100 }}
                 />
                 {anchoredField("location",
+                  districtLoadError ? (
+                    <Pressable onPress={retryDistricts} accessibilityRole="button">
+                      <Text style={s.fieldError}>Couldn’t load districts. Tap to retry.</Text>
+                    </Pressable>
+                  ) : districtOptions.length === 0 ? (
+                    <Text style={s.reviewHint} accessibilityLiveRegion="polite">Loading districts…</Text>
+                  ) : (
+                    <Dropdown
+                      compactSpacing
+                      placeholder="Select district *"
+                      error={fieldError("location")}
+                      value={location}
+                      options={districtOptions}
+                      onSelect={selectDistrict}
+                      variant="light"
+                      required
+                    />
+                  )
+                )}
+                {location ? anchoredField("taluk",
                   <Dropdown
                     compactSpacing
-                    placeholder="Select district *"
-                    error={fieldError("location")}
-                    value={location}
-                    options={locationOptions}
-                    onSelect={setLocation}
+                    placeholder="Select taluk *"
+                    error={fieldError("taluk")}
+                    value={taluk}
+                    options={talukOptions}
+                    onSelect={setTaluk}
                     variant="light"
                     required
                   />
-                )}
+                ) : null}
                 {anchoredField("kulam",
                   <Dropdown
                     compactSpacing
@@ -978,8 +998,10 @@ export function RegistrationScreen({ navigation, route }: any) {
                 <Text style={s.reviewValue}>{occupation.trim() || "—"}</Text>
                 <Text style={s.reviewLabel}>Work / Study Details</Text>
                 <Text style={s.reviewValue}>{workStudyDetails.trim() || "—"}</Text>
-                <Text style={s.reviewLabel}>Location</Text>
+                <Text style={s.reviewLabel}>District</Text>
                 <Text style={s.reviewValue}>{location || "—"}</Text>
+                <Text style={s.reviewLabel}>Taluk</Text>
+                <Text style={s.reviewValue}>{taluk || "—"}</Text>
                 <Text style={s.reviewLabel}>Kulam</Text>
                 <Text style={s.reviewValue}>{kulam || "—"}</Text>
                 <Text style={s.reviewLabel}>Referral code</Text>

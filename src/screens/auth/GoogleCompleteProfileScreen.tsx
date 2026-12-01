@@ -17,11 +17,12 @@ import { Input } from "../../components/ui/Input";
 import { Dropdown } from "../../components/ui/Dropdown";
 import { PrimaryButton } from "../../components/ui/PrimaryButton";
 import { completeGoogleProfile } from "../../api/auth.api";
-import { getLocations, getKulams, getMasterItems, masterItemsToDropdown } from "../../api/options.api";
+import { getKulams, getMasterItems, masterItemsToDropdown } from "../../api/options.api";
+import { useRegistrationDistricts } from "../../hooks/useRegistrationDistricts";
 import { getAuthErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { spacing } from "../../theme/spacing";
-import { GENDER_OPTIONS, LOCATION_OPTIONS, KULAM_OPTIONS } from "./registrationOptions";
+import { GENDER_OPTIONS, KULAM_OPTIONS } from "./registrationOptions";
 import { isValidUsername, normalizeMobile } from "../../utils/registrationFields";
 import {
   LEGAL_FALLBACK_LINKS,
@@ -52,14 +53,16 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
   const [gender, setGender] = useState("");
   const [dob, setDob] = useState<Date | null>(null);
   const [showDobPicker, setShowDobPicker] = useState(false);
-  const [district, setDistrict] = useState("");
+  const {
+    district, taluk, districtOptions, talukOptions, validTaluk,
+    selectDistrict, setTaluk, error: districtLoadError, retry: retryDistricts
+  } = useRegistrationDistricts();
   const [kulam, setKulam] = useState("");
   const [referralCode, setReferralCode] = useState("");
   const [occupation, setOccupation] = useState("");
   const [fatherName, setFatherName] = useState("");
   const [address, setAddress] = useState("");
   const [workStudyDetails, setWorkStudyDetails] = useState("");
-  const [locationOptions, setLocationOptions] = useState(LOCATION_OPTIONS);
   const [kulamOptions, setKulamOptions] = useState(KULAM_OPTIONS);
   const [occupationOptions, setOccupationOptions] = useState<{ label: string; value: string }[]>([]);
   const [loading, setLoading] = useState(false);
@@ -70,14 +73,10 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
   useEffect(() => {
     void (async () => {
       try {
-        const [locations, kulams, occupations] = await Promise.all([
-          getLocations(),
+        const [kulams, occupations] = await Promise.all([
           getKulams(),
           getMasterItems("OCCUPATION").catch(() => [])
         ]);
-        if (locations.length > 0) {
-          setLocationOptions(locations.map((l) => ({ label: l.name, value: l.name })));
-        }
         if (kulams.length > 0) {
           setKulamOptions(kulams.map((k) => ({ label: k.displayName || k.name, value: k.name })));
         }
@@ -149,6 +148,7 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
     !!gender &&
     !!dob &&
     !!district &&
+    validTaluk &&
     !!kulam &&
     legalOk &&
     !loading;
@@ -165,6 +165,7 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
     if (!gender) return "Please select gender.";
     if (!dob) return "Please select date of birth.";
     if (!district) return "Please select district.";
+    if (!validTaluk) return "Please select your taluk.";
     if (!kulam) return "Please select your Kulam.";
     for (const doc of legalDocs) {
       if (!acceptedLegal[doc.documentKey]) {
@@ -199,6 +200,7 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
         gender,
         dob: formatDate(dob),
         district,
+        taluk,
         kulam,
         location: district,
         mobile: normalizedMobile,
@@ -276,14 +278,32 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
               onClose={() => setShowDobPicker(false)}
               maximumDate={new Date()}
             />
-            <Dropdown
-              label="District"
-              value={district}
-              options={locationOptions}
-              onSelect={setDistrict}
-              placeholder="Select district *"
-              required
-            />
+            {districtLoadError ? (
+              <Pressable onPress={retryDistricts} accessibilityRole="button">
+                <Text style={styles.hint}>Couldn’t load districts. Tap to retry.</Text>
+              </Pressable>
+            ) : districtOptions.length === 0 ? (
+              <Text style={styles.hint} accessibilityLiveRegion="polite">Loading districts…</Text>
+            ) : (
+              <Dropdown
+                label="District"
+                value={district}
+                options={districtOptions}
+                onSelect={selectDistrict}
+                placeholder="Select district *"
+                required
+              />
+            )}
+            {district ? (
+              <Dropdown
+                label="Taluk"
+                value={taluk}
+                options={talukOptions}
+                onSelect={setTaluk}
+                placeholder="Select taluk *"
+                required
+              />
+            ) : null}
             <Dropdown
               label="Kulam"
               value={kulam}
@@ -396,7 +416,7 @@ export function GoogleCompleteProfileScreen({ navigation }: any) {
               disabled={!canSubmit}
             />
             <Text style={styles.hint}>
-              Username, mobile number, father's name, address, gender, date of birth, district, and kulam are mandatory. After
+              Username, mobile number, father's name, address, gender, date of birth, district, taluk, and kulam are mandatory. After
               submit, admin approval is still required before full access.
             </Text>
           </View>

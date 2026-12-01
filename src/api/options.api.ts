@@ -42,6 +42,18 @@ export async function getLocations(): Promise<OptionItem[]> {
   return data.locations;
 }
 
+export async function getRegistrationDistricts(): Promise<Record<string, string[]>> {
+  const key = "registration-districts";
+  const cached = memGet<Record<string, string[]>>(key);
+  if (cached) return cached;
+  const { data } = await api.get<{ ok: boolean; districts: Record<string, string[]> }>(`/options/${key}`);
+  if (!data.ok || !data.districts || Object.keys(data.districts).length === 0) {
+    throw new Error("Districts and taluks are unavailable.");
+  }
+  memSet(key, data.districts);
+  return data.districts;
+}
+
 /** Legacy — kulams from MDM. */
 export async function getKulams(): Promise<OptionItem[]> {
   const { data } = await api.get<{ ok: boolean; kulams: OptionItem[] }>("/options/kulams");

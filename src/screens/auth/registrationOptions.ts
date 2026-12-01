@@ -5,17 +5,6 @@ export const GENDER_OPTIONS = [
   { label: "Female", value: "Female" }
 ];
 
-export const LOCATION_OPTIONS = [
-  { label: "Chennai", value: "Chennai" },
-  { label: "Coimbatore", value: "Coimbatore" },
-  { label: "Madurai", value: "Madurai" },
-  { label: "Trichy", value: "Trichy" },
-  { label: "Salem", value: "Salem" },
-  { label: "Tirunelveli", value: "Tirunelveli" },
-  { label: "Erode", value: "Erode" },
-  { label: "Other", value: "Other" }
-];
-
 export const KULAM_OPTIONS = [
   { label: "Semba Vattuar", value: "Semba Vattuar" },
   { label: "Karaiya Vettuvar", value: "Karaiya Vettuvar" },

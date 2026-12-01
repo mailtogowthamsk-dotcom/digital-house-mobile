@@ -16,6 +16,7 @@ export type RegisterPayload = {
   address?: string | null;
   workStudyDetails?: string | null;
   location: string;
+  taluk: string;
   kulam: string;
   profilePhoto?: string | null;
   govtIdType?: string | null;
@@ -228,6 +229,7 @@ export type CompleteGoogleProfilePayload = {
   gender: string;
   dob: string;
   district: string;
+  taluk: string;
   kulam: string;
   mobile: string;
   location?: string | null;
