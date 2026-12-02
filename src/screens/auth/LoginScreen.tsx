@@ -102,7 +102,7 @@ function LoginScreenInner({ navigation }: any) {
     isExpoGo,
     nativePresent,
     ready: googleReady
-  } = useGoogleSignIn();
+  } = useGoogleSignIn(true);
   const { signIn } = useAuth();
   const [googleLoading, setGoogleLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
