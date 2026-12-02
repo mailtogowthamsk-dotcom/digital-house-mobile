@@ -115,11 +115,10 @@ export async function loginRequest(email: string) {
   };
 }
 
-export async function verifyOtp(email: string, otp: string, googleIdToken?: string) {
+export async function verifyOtp(email: string, otp: string) {
   const { data } = await api.post("/auth/verify-otp", {
     email: email.trim().toLowerCase(),
-    otp: otp.trim(),
-    ...(googleIdToken ? { googleIdToken } : {})
+    otp: otp.trim()
   });
   const payload = data as {
     ok?: boolean;
@@ -180,15 +179,14 @@ type GoogleRegistrationRequired = {
 
 export async function googleAuth(
   idToken: string
-): Promise<GoogleAuthResponse | GoogleRegistrationRequired | { googleLinkRequired: true; email: string }> {
+): Promise<GoogleAuthResponse | GoogleRegistrationRequired> {
   try {
     return await requestGoogleSignIn(idToken);
   } catch (error) {
     if (isAxiosError<{ code?: string; email?: string }>(error)) {
       const response = error.response;
-      if (response?.status === 409 && response.data?.code === "GOOGLE_LINK_OTP_REQUIRED" &&
-          typeof response.data.email === "string") {
-        return { googleLinkRequired: true, email: response.data.email };
+      if (response?.status === 409 && response.data?.code === "GOOGLE_LINK_OTP_REQUIRED") {
+        throw new Error("Please use Sign in with email for this account.");
       }
       if (
         response?.status === 404 &&

@@ -16,7 +16,6 @@ import {
 import { useKeyboardWindowOverlap } from "../../hooks/useKeyboardHeight";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { googleAuth, loginRequest } from "../../api/auth.api";
-import { rememberGoogleOtpLink } from "./googleOtpLink";
 import { getAuthErrorMessage, sanitizeUserFacingError } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -116,13 +115,6 @@ function LoginScreenInner({ navigation }: any) {
       const idToken = await getGoogleToken();
       if (!idToken) return;
       const result = await googleAuth(idToken);
-      if ("googleLinkRequired" in result) {
-        await loginRequest(result.email);
-        if (!navigation.isFocused()) return;
-        rememberGoogleOtpLink(result.email, idToken);
-        navigation.navigate("OtpVerify", { email: result.email, linkGoogle: true });
-        return;
-      }
       if ("registrationRequired" in result) {
         navigation.navigate("Registration", { googleEmail: result.email });
         return;
@@ -322,14 +314,14 @@ function LoginScreenBody({
           onPress={() => void google.onGoogleSignIn()}
           disabled={google.googleLoading || loading || !google.available}
           accessibilityRole="button"
-          accessibilityLabel="Continue with Google"
+          accessibilityLabel="Sign in with Google"
         >
           {google.googleLoading ? (
             <ActivityIndicator size="small" color="#111827" />
           ) : (
             <>
               <Ionicons name="logo-google" size={20} color="#EA4335" />
-              <Text style={s.googleBtnText}>Continue with Google</Text>
+              <Text style={s.googleBtnText}>Sign in with Google</Text>
             </>
           )}
         </Pressable>

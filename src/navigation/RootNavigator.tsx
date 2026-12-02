@@ -6,7 +6,7 @@ import { HomeScreen } from "../screens/home/HomeScreen";
 
 export type RootStackParamList = {
   Login: undefined;
-  OtpVerify: { email: string; linkGoogle?: boolean };
+  OtpVerify: { email: string };
   Home: undefined;
 };
 

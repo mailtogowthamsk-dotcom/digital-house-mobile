@@ -16,7 +16,7 @@ export type RootStackParamList = {
     name?: string;
     profileImage?: string | null;
   };
-  OtpVerify: { email: string; linkGoogle?: boolean };
+  OtpVerify: { email: string };
   Home: { tab?: "home" | "explore" | "messages" | "profile" } | undefined;
   Profile: undefined;
   EditProfile: undefined;
