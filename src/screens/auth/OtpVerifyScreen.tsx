@@ -23,6 +23,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image as ExpoImage } from "expo-image";
 import { fonts } from "../../theme/fonts";
 import { spacing } from "../../theme/spacing";
+import { clearGoogleOtpLink, getGoogleOtpLink } from "./googleOtpLink";
 
 const LOGO = require("../../../assets/logo_digital_house.png");
 const SCENERY = require("../../../assets/landing_scenery.jpg");
@@ -66,12 +67,15 @@ export function OtpVerifyScreen({ route, navigation }: any) {
   const otpLayout = useMemo(() => computeOtpLayout(screenWidth), [screenWidth]);
   const { signIn } = useAuth();
   const email = route.params.email as string;
+  const [googleLink] = useState(() => route.params.linkGoogle ? getGoogleOtpLink(email) : undefined);
   const [otp, setOtp] = useState("");
   const [loading, setLoading] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const inputRef = useRef<TextInput>(null);
   const verifyingRef = useRef(false);
+
+  useEffect(() => () => clearGoogleOtpLink(googleLink), [googleLink]);
 
   useEffect(() => {
     return navigation.addListener("transitionEnd", (event: { data: { closing: boolean } }) => {
@@ -89,7 +93,7 @@ export function OtpVerifyScreen({ route, navigation }: any) {
     setMsg(null);
     setLoading(true);
     try {
-      const res = await verifyOtp(email, code);
+      const res = await verifyOtp(email, code, googleLink?.idToken);
       await signIn(res.accessToken, {
         ...res.user,
         createdAt: res.user.createdAt ?? new Date().toISOString()
@@ -198,7 +202,9 @@ export function OtpVerifyScreen({ route, navigation }: any) {
         <Text style={s.otpHint}>
           {signedIn || loading
             ? "Signing you in…"
-            : "Enter the 6-digit code — it submits automatically"}
+            : googleLink
+              ? "Enter the 6-digit code to link Google and sign in."
+              : "Enter the 6-digit code — it submits automatically"}
         </Text>
 
         {(loading || signedIn) && !msg ? (

@@ -115,10 +115,11 @@ export async function loginRequest(email: string) {
   };
 }
 
-export async function verifyOtp(email: string, otp: string) {
+export async function verifyOtp(email: string, otp: string, googleIdToken?: string) {
   const { data } = await api.post("/auth/verify-otp", {
     email: email.trim().toLowerCase(),
-    otp: otp.trim()
+    otp: otp.trim(),
+    ...(googleIdToken ? { googleIdToken } : {})
   });
   const payload = data as {
     ok?: boolean;
@@ -179,12 +180,16 @@ type GoogleRegistrationRequired = {
 
 export async function googleAuth(
   idToken: string
-): Promise<GoogleAuthResponse | GoogleRegistrationRequired> {
+): Promise<GoogleAuthResponse | GoogleRegistrationRequired | { googleLinkRequired: true; email: string }> {
   try {
     return await requestGoogleSignIn(idToken);
   } catch (error) {
     if (isAxiosError<{ code?: string; email?: string }>(error)) {
       const response = error.response;
+      if (response?.status === 409 && response.data?.code === "GOOGLE_LINK_OTP_REQUIRED" &&
+          typeof response.data.email === "string") {
+        return { googleLinkRequired: true, email: response.data.email };
+      }
       if (
         response?.status === 404 &&
         response.data?.code === "GOOGLE_REGISTRATION_REQUIRED" &&
