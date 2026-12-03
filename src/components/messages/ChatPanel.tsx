@@ -1,5 +1,5 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, View, Text, StyleSheet } from "react-native";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Keyboard, View, Text, StyleSheet, type LayoutChangeEvent } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ChatHeader } from "./ChatHeader";
 import { ChatMessageList, type ChatMessageListHandle } from "./ChatMessageList";
@@ -61,24 +61,82 @@ type Props = {
   onDismissShareDraft?: () => void;
 };
 
-function NativeResizeComposer(props: React.ComponentProps<typeof ChatComposer>) {
-  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
-  useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => {
-      logChatLayout("keyboard shown", { height: endCoordinates.height });
-      setKeyboardVisible(true);
+function AndroidPhoneChatViewport({
+  children,
+  style,
+  navigationPadding = 0
+}: React.PropsWithChildren<{ style: React.ComponentProps<typeof View>["style"]; navigationPadding?: number }>) {
+  const [keyboardSpace, setKeyboardSpace] = useState({ ime: 0, resize: 0 });
+  const viewport = useRef(0);
+  const closedHeight = useRef(0);
+  const imeHeight = useRef(0);
+  const hasResized = useRef(false);
+  const frame = useRef<number | null>(null);
+
+  const updateOverlap = useCallback(() => {
+    if (frame.current != null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (!viewport.current || !closedHeight.current) return;
+      const resizedBy = Math.max(0, closedHeight.current - viewport.current);
+      if (imeHeight.current > 0 && resizedBy > 1) hasResized.current = true;
+
+      // The window can finish expanding before Android sends keyboardDidHide.
+      const restoring = hasResized.current && resizedBy <= 1;
+      const ime = restoring ? 0 : imeHeight.current;
+      const resize = ime > 0 ? Math.round(resizedBy) : 0;
+      logChatLayout("phone keyboard overlap", { ime, resize });
+      setKeyboardSpace((previous) =>
+        previous.ime === ime && previous.resize === resize ? previous : { ime, resize }
+      );
     });
-    const hide = Keyboard.addListener("keyboardDidHide", () => {
-      logChatLayout("keyboard hidden");
-      setKeyboardVisible(false);
-    });
-    setKeyboardVisible(Keyboard.isVisible());
-    return () => { show.remove(); hide.remove(); };
   }, []);
 
-  // The resized window meets the IME. Only the navigation-bar safe area
-  // changes at the composer; the chat list receives no keyboard props.
-  return <ChatComposer {...props} paddingBottom={keyboardVisible ? 4 : props.paddingBottom} />;
+  const onLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    viewport.current = nativeEvent.layout.height;
+    if (!closedHeight.current || !imeHeight.current) {
+      // A native resize can reach onLayout before keyboardDidShow.
+      closedHeight.current = Math.max(closedHeight.current, viewport.current);
+    }
+    updateOverlap();
+  }, [updateOverlap]);
+
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => {
+      imeHeight.current = endCoordinates.height;
+      if (!closedHeight.current && viewport.current) closedHeight.current = viewport.current;
+      logChatLayout("keyboard shown", { height: imeHeight.current });
+      updateOverlap();
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      imeHeight.current = 0;
+      hasResized.current = false;
+      logChatLayout("keyboard hidden");
+      updateOverlap();
+    });
+    const currentKeyboard = Keyboard.metrics();
+    if (currentKeyboard) {
+      closedHeight.current ||= viewport.current;
+      imeHeight.current = currentKeyboard.height;
+      updateOverlap();
+    }
+    return () => {
+      show.remove();
+      hide.remove();
+      if (frame.current != null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [updateOverlap]);
+
+  // React Native reports Android IME height excluding the navigation bar.
+  const bottomSpace = Math.max(0, keyboardSpace.ime + navigationPadding - keyboardSpace.resize);
+
+  return (
+    <View style={style} onLayout={onLayout}>
+      {children}
+      {bottomSpace > 0 && <View pointerEvents="none" style={{ height: bottomSpace }} />}
+    </View>
+  );
 }
 
 function ChatPanelComponent({
@@ -120,7 +178,7 @@ function ChatPanelComponent({
   const internalRef = useRef<ChatMessageListHandle>(null);
   const listRef = externalListRef ?? internalRef;
   const composerMargin = nativePhoneResize ? 0 : chatKeyboardInset;
-  const Composer = nativePhoneResize ? NativeResizeComposer : ChatComposer;
+  const ChatViewport = nativePhoneResize ? AndroidPhoneChatViewport : View;
   useEffect(() => logChatLayout("composer margin", { bottom: composerMargin }), [composerMargin]);
 
   // A new object each render would invalidate renderItem and re-render every
@@ -165,12 +223,12 @@ function ChatPanelComponent({
           />
         </View>
       ) : null}
-      <Composer
+      <ChatComposer
         value={input}
         onChangeText={onChangeText}
         onSend={onSend}
         sending={sending}
-        paddingBottom={composerPaddingBottom}
+        paddingBottom={nativePhoneResize ? 4 : composerPaddingBottom}
         horizontalPadding={horizontalPadding}
         hasAttachment={!!shareDraft}
         placeholder={shareDraft ? "Add a note (optional)" : "Message"}
@@ -214,7 +272,10 @@ function ChatPanelComponent({
   );
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <ChatViewport
+      style={[styles.root, { backgroundColor: colors.background }]}
+      {...(nativePhoneResize ? { navigationPadding: Math.max(0, composerPaddingBottom - 4) } : {})}
+    >
       <ChatHeader
         title={title}
         subtitle={subtitle}
@@ -242,7 +303,7 @@ function ChatPanelComponent({
         <View style={styles.body}>{messageBody}</View>
         {composer}
       </View>
-    </View>
+    </ChatViewport>
   );
 }
 
