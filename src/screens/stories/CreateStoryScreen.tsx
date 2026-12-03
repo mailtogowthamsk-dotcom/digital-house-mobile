@@ -30,14 +30,12 @@ import { getAuthErrorMessage } from "../../api/client";
 import { optimizeImageForUpload } from "../../utils/imageOptimizer";
 import { optimizeVideoForUpload } from "../../utils/videoOptimizer";
 import { ensureMediaLibraryRead } from "../../permissions";
-import { VIDEO_MAX_BYTES, formatDuration } from "../../config/media.config";
+import { FULL_HD_VIDEO_MAX_EDGE, FULL_HD_VIDEO_TARGET_BITRATE, VIDEO_MAX_BYTES, formatDuration } from "../../config/media.config";
 import {
   STORY_CAPTION_MAX_LENGTH,
-  STORY_VIDEO_MAX_DIMENSION,
   STORY_VIDEO_MAX_DURATION_SEC,
   STORY_VIDEO_MIN_DURATION_SEC,
-  STORY_VIDEO_PICKER_MAX_DURATION_SEC,
-  STORY_VIDEO_TARGET_BITRATE
+  STORY_VIDEO_PICKER_MAX_DURATION_SEC
 } from "../../config/stories.constants";
 import { appAlert } from "../../context/AppAlertContext";
 import { emitStoriesChanged } from "../../utils/storiesEvents";
@@ -358,8 +356,9 @@ export function CreateStoryScreen() {
         setProgress(0.05);
         const optimized = await optimizeVideoForUpload(localUri, {
           onProgress: (p) => setProgress(0.05 + p * 0.35),
-          maxSize: STORY_VIDEO_MAX_DIMENSION,
-          bitrate: STORY_VIDEO_TARGET_BITRATE
+          maxSize: FULL_HD_VIDEO_MAX_EDGE,
+          bitrate: FULL_HD_VIDEO_TARGET_BITRATE,
+          preserveOriginalMp4: mimeType === "video/mp4"
         });
         validateVideoSize(optimized.size);
         let thumbnailKey: string | null = null;

@@ -133,7 +133,7 @@ function StoryVideo({
     <VideoView
       player={player}
       style={styles.media}
-      contentFit="cover"
+      contentFit="contain"
       nativeControls={false}
     />
   );

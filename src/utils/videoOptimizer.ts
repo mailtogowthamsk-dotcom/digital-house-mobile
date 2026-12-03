@@ -33,6 +33,8 @@ export type OptimizeVideoOptions = {
   maxSize?: number;
   /** Target video bitrate in bps (default: feed VIDEO_TARGET_BITRATE). */
   bitrate?: number;
+  /** Keep an upload-ready MP4 when re-encoding saves less than 10%. */
+  preserveOriginalMp4?: boolean;
 };
 
 async function getLocalFileSize(uri: string): Promise<number> {
@@ -147,6 +149,12 @@ export async function optimizeVideoForUpload(
   }
 
   const outSize = await getLocalFileSize(compressedUri);
+  if (options.preserveOriginalMp4 && rawSize <= VIDEO_MAX_BYTES && outSize >= rawSize * 0.9) {
+    if (compressedUri !== localUri) {
+      await FileSystem.deleteAsync(compressedUri, { idempotent: true }).catch(() => undefined);
+    }
+    return uncompressedFallback(localUri, rawSize, options.onProgress);
+  }
   if (outSize <= 0) {
     throw new Error("Could not read compressed video size");
   }

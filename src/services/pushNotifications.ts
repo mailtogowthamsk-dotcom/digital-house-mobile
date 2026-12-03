@@ -339,6 +339,9 @@ export function notificationItemFromPushData(
     image: null,
     actionType: data.actionType ? String(data.actionType) : null,
     ...(publication && data.prominentPersonId ? { prominentPersonId: String(data.prominentPersonId) } : {}),
+    ...(data.actionType === "OPEN_OFFICIAL_STORY" && data.officialStoryId
+      ? { officialStoryId: String(data.officialStoryId) }
+      : {}),
     actionTargetId: data.actionTargetId ? String(data.actionTargetId) : null,
     actorUserId: Number.isFinite(actorUserIdRaw) ? actorUserIdRaw : null,
     actorName: data.actorName ? String(data.actorName) : null,

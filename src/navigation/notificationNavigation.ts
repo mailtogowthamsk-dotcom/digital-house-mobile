@@ -1,5 +1,7 @@
 import type { NavigationProp } from "@react-navigation/native";
 import type { NotificationItem } from "../api/notifications.api";
+import { getStory } from "../api/stories.api";
+import { appAlert } from "../utils/appAlert";
 
 type Nav = NavigationProp<Record<string, object | undefined>>;
 
@@ -13,6 +15,20 @@ export function navigateFromNotification(navigation: Nav, item: NotificationItem
   const actorId = item.actorUserId ?? targetId;
 
   switch (item.actionType) {
+    case "OPEN_OFFICIAL_STORY": {
+      const storyId = Number(item.officialStoryId);
+      if (!Number.isSafeInteger(storyId) || storyId <= 0) break;
+      void getStory(storyId).then((story) => {
+        navigation.navigate("StoryViewer", {
+          groups: [{
+            user: { id: 0, name: "VettuvaGounder", username: null, profile_image: null },
+            has_unseen: !story.viewed_by_me, latest_at: story.created_at,
+            is_own: false, is_official: true, stories: [story]
+          }]
+        });
+      }).catch(() => appAlert("Story unavailable", "This story may have expired or been removed."));
+      break;
+    }
     case "OPEN_PROMINENT_PERSON": {
       const personId = Number(item.prominentPersonId ?? item.actionTargetId);
       if (Number.isSafeInteger(personId) && personId > 0) {

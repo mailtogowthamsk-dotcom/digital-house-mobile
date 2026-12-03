@@ -40,6 +40,9 @@ export const VIDEO_MAX_DIMENSION = 1080;
 
 /** Target bitrate for clear 1080p (~3.5 Mbps). Stays under VIDEO_MAX_BYTES for ≤60s. */
 export const VIDEO_TARGET_BITRATE = 3_500_000;
+/** Preserve full HD in portrait and landscape for Feed and Stories. */
+export const FULL_HD_VIDEO_MAX_EDGE = 1920;
+export const FULL_HD_VIDEO_TARGET_BITRATE = 4_500_000;
 
 export const ALLOWED_IMAGE_TYPES = [
   "image/jpeg",

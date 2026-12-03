@@ -1,7 +1,7 @@
 /**
  * Direct upload to R2 via pre-signed PUT URL.
  * Images: optimize → upload → finalize (server WebP variants).
- * Videos: validate → compress (≤720p) → thumbnail → upload → finalize (H.264/AAC + posters).
+ * Videos: validate → optimize → thumbnail → upload → finalize (H.264/AAC + posters).
  */
 
 import { Platform } from "react-native";
@@ -11,6 +11,8 @@ import { getUploadUrl, finalizeMedia, deleteMediaUrls, type MediaModule } from "
 import { optimizeImageForUpload } from "./imageOptimizer";
 import { optimizeVideoForUpload } from "./videoOptimizer";
 import {
+  FULL_HD_VIDEO_MAX_EDGE,
+  FULL_HD_VIDEO_TARGET_BITRATE,
   IMAGE_UPLOAD_MAX_BYTES,
   IMAGE_PICKER_MAX_BYTES,
   VIDEO_MAX_BYTES,
@@ -328,6 +330,11 @@ export async function uploadVideo(
   validateVideoDuration(durationSec);
 
   const optimized = await optimizeVideoForUpload(localUri, {
+    ...(module === "posts" ? {
+      maxSize: FULL_HD_VIDEO_MAX_EDGE,
+      bitrate: FULL_HD_VIDEO_TARGET_BITRATE,
+      preserveOriginalMp4: rawMime === "video/mp4"
+    } : {}),
     onProgress: (p) => onProgress?.(0.02 + p * 0.35)
   });
 

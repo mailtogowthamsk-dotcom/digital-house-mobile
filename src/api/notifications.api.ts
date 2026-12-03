@@ -19,6 +19,7 @@ export type NotificationItem = {
   actionType: string | null;
   actionTargetId: string | null;
   prominentPersonId?: string;
+  officialStoryId?: string;
   actorUserId: number | null;
   actorName: string | null;
   groupCount: number;

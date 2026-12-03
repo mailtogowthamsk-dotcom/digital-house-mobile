@@ -57,7 +57,7 @@ function mediaBaseUrl(uri: string): string {
   }
 }
 
-function buildHtml(uri: string, muted: boolean, autoplay: boolean): string {
+function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = false): string {
   const src = JSON.stringify(uri);
   // Android WebView often rejects play() before canplay; muted autoplay is required by policy.
   return `<!DOCTYPE html>
@@ -68,6 +68,7 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean): string {
 <style>
   html,body{margin:0;padding:0;background:#0B1220;width:100%;height:100%;overflow:hidden}
   video{position:absolute;top:-2px;left:-2px;width:calc(100% + 4px);height:calc(100% + 4px);object-fit:cover;background:#0B1220;display:block;border:0;outline:none}
+  ${fullscreen ? "video{inset:0;width:100%;height:100%;object-fit:contain;background:#000}" : ""}
 </style>
 </head>
 <body>
@@ -560,7 +561,7 @@ function AndroidFeedVideoInner({
             <WebView
               style={s.fsVideo}
               originWhitelist={["*"]}
-              source={{ html: buildHtml(uri, muted, true), baseUrl: mediaBaseUrl(uri) }}
+              source={{ html: buildHtml(uri, muted, true, true), baseUrl: mediaBaseUrl(uri) }}
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
               javaScriptEnabled
