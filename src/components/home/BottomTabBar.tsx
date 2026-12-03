@@ -9,6 +9,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { useNotifications } from "../../context/NotificationContext";
 import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import Svg, { Ellipse } from "react-native-svg";
 import { useTheme } from "../../theme/ThemeContext";
 import { fonts } from "../../theme/fonts";
 import { navShadow } from "../../theme/shadows";
@@ -34,6 +35,8 @@ const TABS: TabItem[] = [
 const BAR_HEIGHT = 60;
 const CREATE_SIZE = 32;
 const DOCK_H_PAD = 12;
+const TAB_HIGHLIGHT_WIDTH = 48;
+const TAB_HIGHLIGHT_HEIGHT = 30;
 
 type BottomTabBarProps = {
   activeTab: TabId;
@@ -104,14 +107,10 @@ function BottomTabBarInner({
         },
         pressed: { opacity: 0.65 },
         iconWrap: {
-          width: 44,
-          height: 32,
+          width: TAB_HIGHLIGHT_WIDTH,
+          height: TAB_HIGHLIGHT_HEIGHT,
           alignItems: "center",
-          justifyContent: "center",
-          borderRadius: 16
-        },
-        iconWrapActive: {
-          backgroundColor: mode === "dark" ? "rgba(34,197,94,0.16)" : "rgba(22,128,60,0.10)"
+          justifyContent: "center"
         },
         label: {
           fontFamily: fonts.medium,
@@ -208,9 +207,21 @@ function BottomTabBarInner({
                 onPress={() => onTabPress(tab.id)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isActive }}
-                accessibilityLabel={tab.badge ? `${tab.label}, ${tab.badge} unread` : tab.label}
+                accessibilityLabel={tab.badge ? `${tab.label}, ${tab.badge} unread ${tab.badge === 1 ? "conversation" : "conversations"}` : tab.label}
               >
-                <View style={[s.iconWrap, isActive && s.iconWrapActive]}>
+                <View style={s.iconWrap}>
+                  {isActive && (
+                    <Svg width={TAB_HIGHLIGHT_WIDTH} height={TAB_HIGHLIGHT_HEIGHT}
+                      style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false}>
+                      <Ellipse
+                        cx={TAB_HIGHLIGHT_WIDTH / 2}
+                        cy={TAB_HIGHLIGHT_HEIGHT / 2}
+                        rx={TAB_HIGHLIGHT_WIDTH / 2}
+                        ry={TAB_HIGHLIGHT_HEIGHT / 2}
+                        fill={mode === "dark" ? "rgba(34,197,94,0.16)" : "rgba(22,128,60,0.10)"}
+                      />
+                    </Svg>
+                  )}
                   <Ionicons
                     name={isActive ? tab.iconActive ?? tab.icon : tab.icon}
                     size={22}

@@ -7,6 +7,7 @@ import type { MessageItem } from "../../api/messages.api";
 import { describeSharePreview } from "../../navigation/chatShare";
 import { hapticCopyMessage } from "../../utils/chatHaptics";
 import { appAlert } from "../../utils/appAlert";
+import { chatLayoutDebugEnabled, logChatLayout } from "../../utils/chatLayoutDiagnostics";
 
 type ThemeColors = {
   primary: string;
@@ -34,6 +35,7 @@ type Props = {
 
 const RADIUS = 14;
 const TAIL = 5;
+let bubbleRenderCount = 0;
 
 function ChatMessageBubbleComponent({
   item,
@@ -49,6 +51,7 @@ function ChatMessageBubbleComponent({
   onSharedStoryPress,
   onDelete
 }: Props) {
+  if (chatLayoutDebugEnabled) logChatLayout("message bubble render", { count: ++bubbleRenderCount });
   const time = new Date(item.createdAt).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit"

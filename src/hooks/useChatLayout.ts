@@ -1,22 +1,38 @@
-import { useCallback, useState } from "react";
-import { Platform, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { useCallback, useState, useSyncExternalStore } from "react";
+import { Dimensions, Platform, type LayoutChangeEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeyboardWindowOverlap } from "./useKeyboardHeight";
+import { chatLayoutDebugEnabled, logChatLayout } from "../utils/chatLayoutDiagnostics";
 
 /** Phone < 768 | Tablet split 768–1023 | Desktop split 1024+ */
 const TABLET_MIN = 768;
 const DESKTOP_MIN = 1024;
 
+function subscribeToWindow(listener: () => void) {
+  const subscription = Dimensions.addEventListener("change", listener);
+  return () => subscription.remove();
+}
+
+function getChatWindow() {
+  const { width, height } = Dimensions.get("window");
+  // Height changes in Android phone chat are already handled by adjustResize.
+  return `${width}:${Platform.OS === "android" && width < TABLET_MIN ? 0 : height}`;
+}
+
 export function useChatLayout() {
-  const { width, height } = useWindowDimensions();
+  const [width, height] = useSyncExternalStore(subscribeToWindow, getChatWindow, getChatWindow).split(":").map(Number);
+  const nativePhoneResize = Platform.OS === "android" && width < TABLET_MIN;
   const insets = useSafeAreaInsets();
   const [viewportHeight, setViewportHeight] = useState(0);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
-    setViewportHeight(event.nativeEvent.layout.height);
-  }, []);
+    const { height } = event.nativeEvent.layout;
+    if (chatLayoutDebugEnabled) logChatLayout("chat viewport", { height, nativePhoneResize });
+    if (!nativePhoneResize) setViewportHeight(height);
+  }, [nativePhoneResize]);
   const { keyboardVisible, overlap: chatKeyboardInset } = useKeyboardWindowOverlap(
     width,
-    viewportHeight || height
+    viewportHeight || height,
+    { stabilizeResize: true, enabled: !nativePhoneResize }
   );
 
   const isPhone = width < TABLET_MIN;
@@ -31,13 +47,14 @@ export function useChatLayout() {
   const titleSize = isPhone ? 16 : 17;
 
   const composerPaddingBottom = keyboardVisible
-    ? 8
+    ? 4
     : Math.max(insets.bottom, Platform.OS === "ios" ? 8 : 6);
 
   return {
     width,
     height,
-    onLayout: Platform.OS === "android" ? onLayout : undefined,
+    onLayout: Platform.OS === "android" && (!nativePhoneResize || chatLayoutDebugEnabled) ? onLayout : undefined,
+    nativePhoneResize,
     insets,
     keyboardVisible,
     isPhone,

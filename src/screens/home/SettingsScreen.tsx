@@ -1,3 +1,4 @@
+import { openMainTab } from "../../navigation/mainTabs";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   View,
@@ -415,7 +416,7 @@ export function SettingsScreen() {
           tint="rose"
           label="Blocked members"
           subtitle="Manage in Messages → Blocked"
-          onPress={() => navigation.navigate("Messages", { folder: "blocked" })}
+          onPress={() => openMainTab(navigation, { screen: "Messages", params: { folder: "blocked" } })}
           colors={colors}
           mode={mode}
           isLast

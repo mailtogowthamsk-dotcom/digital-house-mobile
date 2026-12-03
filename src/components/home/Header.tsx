@@ -9,6 +9,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing } from "../../theme/spacing";
 import { useNotificationsOptional } from "../../context/NotificationContext";
+import { HeaderBackButton } from "../ui/HeaderBackButton";
 
 const LOGO = require("../../../assets/logo_digital_house.png");
 
@@ -37,6 +38,7 @@ type HeaderProps = {
   onNotificationPress?: () => void;
   onMessagePress?: () => void;
   onMenuPress?: () => void;
+  onBackPress?: () => void;
   /** 0 = fully visible, 1 = hidden (translated up). */
   hideProgress?: Animated.Value;
   topInset?: number;
@@ -53,6 +55,7 @@ function HeaderInner({
   notificationCountFallback = 0,
   onNotificationPress,
   onMenuPress,
+  onBackPress,
   hideProgress,
   topInset = 0
 }: HeaderProps) {
@@ -193,12 +196,16 @@ function HeaderInner({
       <View style={s.tint} pointerEvents="none" />
       <View style={s.bar}>
         <View style={[s.side, s.sideLeft]}>
-          <Image
-            source={LOGO}
-            style={s.brandLogo}
-            resizeMode="contain"
-            accessibilityLabel="Vettuvagounder"
-          />
+          {onBackPress ? (
+            <HeaderBackButton onPress={onBackPress} />
+          ) : (
+            <Image
+              source={LOGO}
+              style={s.brandLogo}
+              resizeMode="contain"
+              accessibilityLabel="Vettuvagounder"
+            />
+          )}
         </View>
 
         <View style={s.center} pointerEvents="none">

@@ -1,5 +1,5 @@
-import React, { memo, useEffect, useMemo, useRef } from "react";
-import { View, Text, StyleSheet } from "react-native";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Keyboard, View, Text, StyleSheet } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ChatHeader } from "./ChatHeader";
 import { ChatMessageList, type ChatMessageListHandle } from "./ChatMessageList";
@@ -8,6 +8,7 @@ import { ChatShareDraftCard } from "./ChatShareDraftCard";
 import { ChatMessagesSkeleton } from "./ChatSkeleton";
 import type { MessageItem } from "../../api/messages.api";
 import type { ChatShareDraft } from "../../navigation/chatShare";
+import { logChatLayout } from "../../utils/chatLayoutDiagnostics";
 
 type Props = {
   title: string;
@@ -27,7 +28,7 @@ type Props = {
   horizontalPadding: number;
   composerPaddingBottom: number;
   chatKeyboardInset?: number;
-  keyboardVisible?: boolean;
+  nativePhoneResize?: boolean;
   peerTyping?: boolean;
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
@@ -60,6 +61,26 @@ type Props = {
   onDismissShareDraft?: () => void;
 };
 
+function NativeResizeComposer(props: React.ComponentProps<typeof ChatComposer>) {
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => {
+      logChatLayout("keyboard shown", { height: endCoordinates.height });
+      setKeyboardVisible(true);
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      logChatLayout("keyboard hidden");
+      setKeyboardVisible(false);
+    });
+    setKeyboardVisible(Keyboard.isVisible());
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  // The resized window meets the IME. Only the navigation-bar safe area
+  // changes at the composer; the chat list receives no keyboard props.
+  return <ChatComposer {...props} paddingBottom={keyboardVisible ? 4 : props.paddingBottom} />;
+}
+
 function ChatPanelComponent({
   title,
   subtitle,
@@ -78,7 +99,7 @@ function ChatPanelComponent({
   horizontalPadding,
   composerPaddingBottom,
   chatKeyboardInset = 0,
-  keyboardVisible = false,
+  nativePhoneResize = false,
   peerTyping = false,
   loadingOlder = false,
   onLoadOlder,
@@ -98,6 +119,9 @@ function ChatPanelComponent({
 }: Props) {
   const internalRef = useRef<ChatMessageListHandle>(null);
   const listRef = externalListRef ?? internalRef;
+  const composerMargin = nativePhoneResize ? 0 : chatKeyboardInset;
+  const Composer = nativePhoneResize ? NativeResizeComposer : ChatComposer;
+  useEffect(() => logChatLayout("composer margin", { bottom: composerMargin }), [composerMargin]);
 
   // A new object each render would invalidate renderItem and re-render every
   // bubble on each keystroke, defeating memo() on ChatMessageBubble.
@@ -113,23 +137,11 @@ function ChatPanelComponent({
     [colors.primary, colors.text, colors.surfaceElevated, colors.border, colors.textMuted, colors.white]
   );
 
-  useEffect(() => {
-    if (!keyboardVisible || loading || error) return;
-    const t1 = requestAnimationFrame(() => {
-      listRef.current?.scrollToBottom(true);
-    });
-    const t2 = setTimeout(() => listRef.current?.scrollToBottom(false), 120);
-    return () => {
-      cancelAnimationFrame(t1);
-      clearTimeout(t2);
-    };
-  }, [keyboardVisible, chatKeyboardInset, loading, error, listRef]);
-
   const composer = !loading && !error ? (
     <View
       style={[
         styles.composerDock,
-        chatKeyboardInset > 0 && { marginBottom: chatKeyboardInset }
+        composerMargin > 0 && { marginBottom: composerMargin }
       ]}
     >
       {shareDraft ? (
@@ -153,7 +165,7 @@ function ChatPanelComponent({
           />
         </View>
       ) : null}
-      <ChatComposer
+      <Composer
         value={input}
         onChangeText={onChangeText}
         onSend={onSend}
@@ -192,7 +204,6 @@ function ChatPanelComponent({
       horizontalPadding={horizontalPadding}
       otherAvatarUri={otherAvatarUri}
       colors={bubbleColors}
-      keyboardVisible={keyboardVisible}
       peerTyping={peerTyping}
       loadingOlder={loadingOlder}
       onLoadOlder={onLoadOlder}

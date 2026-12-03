@@ -1,3 +1,4 @@
+import { openMainTab } from "./mainTabs";
 import type { NavigationProp } from "@react-navigation/native";
 import type { NotificationItem } from "../api/notifications.api";
 import { getStory } from "../api/stories.api";
@@ -50,7 +51,7 @@ export function navigateFromNotification(navigation: Nav, item: NotificationItem
           profileImage: item.image
         });
       } else {
-        navigation.navigate("Messages");
+        openMainTab(navigation, { screen: "Messages", params: { folder: "inbox" } });
       }
       break;
     case "OPEN_MATRIMONY_HOME":
@@ -91,7 +92,7 @@ export function navigateFromNotification(navigation: Nav, item: NotificationItem
       navigation.navigate("HelpingHandsHome");
       break;
     case "OPEN_MESSAGES":
-      navigation.navigate("Messages");
+      openMainTab(navigation, { screen: "Messages", params: { folder: "inbox" } });
       break;
     case "OPEN_CONNECTION_REQUESTS":
       navigation.navigate("Connections");
@@ -133,7 +134,7 @@ export function navigateFromNotification(navigation: Nav, item: NotificationItem
       break;
     default:
       if (item.category === "MATRIMONY") navigation.navigate("MatrimonyHome");
-      else if (item.category === "MESSAGES") navigation.navigate("Messages");
+      else if (item.category === "MESSAGES") openMainTab(navigation, { screen: "Messages", params: { folder: "inbox" } });
       else if (item.category === "SYSTEM") navigation.navigate("Notifications");
       else if (targetId) navigation.navigate("PostDetail", { postId: targetId });
       break;

@@ -23,8 +23,9 @@ import { ChatMessageBubble } from "./ChatMessageBubble";
 import { ChatDateSeparator } from "./ChatDateSeparator";
 import { ChatScrollFab } from "./ChatScrollFab";
 import { ChatTypingIndicator } from "./ChatTypingIndicator";
+import { chatLayoutDebugEnabled, isolateChatListAnchor, logChatLayout } from "../../utils/chatLayoutDiagnostics";
 
-const MAINTAIN_VISIBLE_POSITION = { minIndexForVisible: 1 };
+const MAINTAIN_VISIBLE_POSITION = { minIndexForVisible: 1, autoscrollToTopThreshold: 96 };
 const GROUP_WINDOW_MS = 3 * 60 * 1000;
 
 function sameSenderCluster(a: MessageItem | null, b: MessageItem | null): boolean {
@@ -59,7 +60,6 @@ type Props = {
     textMuted: string;
     white: string;
   };
-  keyboardVisible?: boolean;
   peerTyping?: boolean;
   loadingOlder?: boolean;
   /** Fired when the user scrolls near the top (older history). */
@@ -79,7 +79,6 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
     horizontalPadding,
     otherAvatarUri,
     colors,
-    keyboardVisible = false,
     peerTyping = false,
     loadingOlder = false,
     onLoadOlder,
@@ -92,6 +91,10 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
 ) {
   const listRef = useRef<FlatList<ChatListRow>>(null);
   const autoScrollRef = useRef(true);
+  const scrollFrame = useRef<number | null>(null);
+  const gesture = useRef<"idle" | "dragging" | "released" | "momentum">("idle");
+  const scrollMetrics = useRef({ offset: 0, viewportHeight: 0, contentHeight: 0 });
+  const lastScrollLog = useRef(0);
   const [showScrollFab, setShowScrollFab] = useState(false);
   const loadOlderLockRef = useRef(false);
   const onLoadOlderRef = useRef(onLoadOlder);
@@ -99,17 +102,50 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
   const loadingOlderRef = useRef(loadingOlder);
   loadingOlderRef.current = loadingOlder;
 
-  const rows = useMemo(() => buildChatListRows(messages), [messages]);
+  const rows = useMemo(() => buildChatListRows(messages).reverse(), [messages]);
 
   const scrollToBottom = useCallback((animated = true) => {
     if (rows.length === 0) return;
-    requestAnimationFrame(() => {
-      listRef.current?.scrollToEnd({ animated });
+    gesture.current = "idle";
+    if (scrollFrame.current != null) cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = null;
+      listRef.current?.scrollToOffset({ offset: 0, animated });
       autoScrollRef.current = true;
       setShowScrollFab(false);
       onAutoScrollChange?.(true);
     });
   }, [rows.length, onAutoScrollChange]);
+
+  const cancelPendingScroll = useCallback(() => {
+    if (scrollFrame.current != null) cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = null;
+  }, []);
+  useEffect(() => cancelPendingScroll, [cancelPendingScroll]);
+  useEffect(() => {
+    logChatLayout("message list mounted");
+    return () => logChatLayout("message list unmounted");
+  }, []);
+
+  const handleScrollBeginDrag = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    cancelPendingScroll();
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    scrollMetrics.current = {
+      offset: contentOffset.y,
+      viewportHeight: layoutMeasurement.height,
+      contentHeight: contentSize.height
+    };
+    gesture.current = "dragging";
+  }, [cancelPendingScroll]);
+  const handleScrollEndDrag = useCallback(() => {
+    if (gesture.current === "dragging") gesture.current = "released";
+  }, []);
+  const handleMomentumBegin = useCallback(() => {
+    if (gesture.current === "released") gesture.current = "momentum";
+  }, []);
+  const handleMomentumEnd = useCallback(() => {
+    if (gesture.current !== "dragging") gesture.current = "idle";
+  }, []);
 
   useImperativeHandle(
     ref,
@@ -128,21 +164,47 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
     if (loadingOlderRef.current || loadOlderLockRef.current) return;
     if (!onLoadOlderRef.current) return;
     loadOlderLockRef.current = true;
+    logChatLayout("older history requested", { distanceFromOlderEdge: offsetY });
     onLoadOlderRef.current();
   }, []);
 
   const handleScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
-      const distanceFromBottom =
-        contentSize.height - layoutMeasurement.height - contentOffset.y;
-      const nearBottom = distanceFromBottom < 96;
+      const previous = scrollMetrics.current;
+      const resized = previous.viewportHeight > 0 && previous.viewportHeight !== layoutMeasurement.height;
+      const contentResized = previous.contentHeight !== contentSize.height;
+      scrollMetrics.current = {
+        offset: contentOffset.y,
+        viewportHeight: layoutMeasurement.height,
+        contentHeight: contentSize.height
+      };
+      if (chatLayoutDebugEnabled && (resized || Date.now() - lastScrollLog.current >= 150)) {
+        lastScrollLog.current = Date.now();
+        logChatLayout("list scroll", {
+          offset: contentOffset.y,
+          viewportHeight: layoutMeasurement.height,
+          contentHeight: contentSize.height,
+          gesture: gesture.current
+        });
+      }
+      if (resized && gesture.current !== "dragging") gesture.current = "idle";
+      const nearBottom = contentOffset.y < 96;
       if (autoScrollRef.current !== nearBottom) {
         autoScrollRef.current = nearBottom;
         onAutoScrollChange?.(nearBottom);
       }
       setShowScrollFab(!nearBottom && messages.length > 0);
-      maybeLoadOlder(contentOffset.y);
+      const distanceFromOlderEdge = contentSize.height - layoutMeasurement.height - contentOffset.y;
+      if (distanceFromOlderEdge > 72) loadOlderLockRef.current = false;
+      if (
+        !resized &&
+        !contentResized &&
+        (gesture.current === "dragging" || gesture.current === "momentum") &&
+        contentOffset.y > previous.offset
+      ) {
+        maybeLoadOlder(distanceFromOlderEdge);
+      }
     },
     [messages.length, onAutoScrollChange, maybeLoadOlder]
   );
@@ -153,24 +215,6 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
       loadOlderLockRef.current = false;
     }
   }, [loadingOlder]);
-
-  const handleContentSizeChange = useCallback(() => {
-    if (autoScrollRef.current) {
-      scrollToBottom(false);
-    }
-  }, [scrollToBottom]);
-
-  useEffect(() => {
-    if (keyboardVisible && autoScrollRef.current) {
-      scrollToBottom(true);
-    }
-  }, [keyboardVisible, scrollToBottom]);
-
-  useEffect(() => {
-    if (peerTyping && autoScrollRef.current) {
-      scrollToBottom(true);
-    }
-  }, [peerTyping, scrollToBottom]);
 
   const renderItem: ListRenderItem<ChatListRow> = useCallback(
     ({ item, index }) => {
@@ -185,8 +229,8 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
       }
       const msg = item.message;
       const mine = meId != null && msg.senderId === meId;
-      const prev = messageFromRow(rows[index - 1]);
-      const next = messageFromRow(rows[index + 1]);
+      const prev = messageFromRow(rows[index + 1]);
+      const next = messageFromRow(rows[index - 1]);
       const groupedTop = sameSenderCluster(prev, msg);
       const groupedBottom = sameSenderCluster(msg, next);
       return (
@@ -221,7 +265,7 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
 
   const keyExtractor = useCallback((item: ChatListRow) => item.id, []);
 
-  const listHeader = loadingOlder ? (
+  const olderFooter = loadingOlder ? (
     <View style={styles.olderSpinner}>
       <ActivityIndicator color={colors.primary} />
     </View>
@@ -229,7 +273,7 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
     <View style={styles.olderSpacer} />
   );
 
-  const typingFooter = (
+  const typingHeader = (
     <ChatTypingIndicator
       visible={peerTyping}
       avatarUri={otherAvatarUri}
@@ -253,13 +297,17 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
           rows.length === 0 && styles.contentEmpty
         ]}
         data={rows}
+        inverted
         keyExtractor={keyExtractor}
         renderItem={renderItem}
-        ListHeaderComponent={listHeader}
-        ListFooterComponent={typingFooter}
+        ListHeaderComponent={typingHeader}
+        ListFooterComponent={olderFooter}
         onScroll={handleScroll}
+        onScrollBeginDrag={handleScrollBeginDrag}
+        onScrollEndDrag={handleScrollEndDrag}
+        onMomentumScrollBegin={handleMomentumBegin}
+        onMomentumScrollEnd={handleMomentumEnd}
         scrollEventThrottle={16}
-        onContentSizeChange={handleContentSizeChange}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
@@ -267,10 +315,8 @@ const ChatMessageListInner = forwardRef<ChatMessageListHandle, Props>(function C
         initialNumToRender={20}
         maxToRenderPerBatch={14}
         windowSize={9}
-        // Older messages merged in above the viewport must not shift what the
-        // user is currently reading. Index 0 can be a date separator, so anchor
-        // from the first row below it.
-        maintainVisibleContentPosition={MAINTAIN_VISIBLE_POSITION}
+        // Keep the current message anchored when history or new messages are inserted.
+        maintainVisibleContentPosition={isolateChatListAnchor ? undefined : MAINTAIN_VISIBLE_POSITION}
       />
       <ChatScrollFab
         visible={showScrollFab}

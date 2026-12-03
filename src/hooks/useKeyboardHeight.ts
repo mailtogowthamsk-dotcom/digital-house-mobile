@@ -20,10 +20,22 @@ function keyboardScreenOverlapPx(e: KeyboardEvent): number {
   return Math.max(reported, fromScreenBottom);
 }
 
-function useKeyboardMetric(measure: (e: KeyboardEvent) => number): number {
+function reportedKeyboardHeight(event: KeyboardEvent): number {
+  return event.endCoordinates?.height ?? 0;
+}
+
+function keyboardFrameOverlap(event: KeyboardEvent): number {
+  const top = event.endCoordinates?.screenY;
+  return typeof top === "number"
+    ? Math.max(0, Dimensions.get("screen").height - top)
+    : reportedKeyboardHeight(event);
+}
+
+function useKeyboardMetric(measure: (e: KeyboardEvent) => number, enabled = true): number {
   const [height, setHeight] = useState(0);
 
   useEffect(() => {
+    if (!enabled) return;
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -59,9 +71,9 @@ function useKeyboardMetric(measure: (e: KeyboardEvent) => number): number {
       willChangeSub?.remove();
       didChangeSub.remove();
     };
-  }, [measure]);
+  }, [measure, enabled]);
 
-  return height;
+  return enabled ? height : 0;
 }
 
 /**
@@ -73,9 +85,29 @@ export function useKeyboardScreenHeight(): number {
 }
 
 /** Keyboard overlap left after any Android window resize, including overlay-only windows. */
-export function useKeyboardWindowOverlap(width: number, height: number) {
-  const imeHeight = useKeyboardScreenHeight();
+export function useKeyboardWindowOverlap(
+  width: number,
+  height: number,
+  options?: { stabilizeResize?: boolean; enabled?: boolean }
+) {
+  const imeHeight = useKeyboardMetric(
+    options?.stabilizeResize
+      ? Platform.OS === "android" ? reportedKeyboardHeight : keyboardFrameOverlap
+      : keyboardScreenOverlapPx,
+    options?.enabled
+  );
   const closedWindow = useRef({ width, height });
+  const largestResize = useRef({ width, height: 0 });
+
+  const resizedBy =
+    Platform.OS === "android" && closedWindow.current.width === width
+      ? Math.max(0, closedWindow.current.height - height)
+      : 0;
+  const accountedResize = options?.stabilizeResize && largestResize.current.width === width
+    ? Math.max(resizedBy, largestResize.current.height)
+    : resizedBy;
+  const androidViewportRestored = options?.stabilizeResize === true && Platform.OS === "android" &&
+    accountedResize >= 24 && resizedBy <= 1;
 
   useLayoutEffect(() => {
     if (Platform.OS !== "android") return;
@@ -85,14 +117,15 @@ export function useKeyboardWindowOverlap(width: number, height: number) {
       // The resize may arrive before keyboardDidShow.
       closedWindow.current.height = Math.max(closedWindow.current.height, height);
     }
-  }, [height, imeHeight, width]);
+    if (options?.stabilizeResize) {
+      // Native resize can return before keyboardDidHide. Keep the resize
+      // already applied from being replaced with a frame of manual padding.
+      largestResize.current = { width, height: imeHeight > 0 ? accountedResize : 0 };
+    }
+  }, [height, imeHeight, width, accountedResize, options?.stabilizeResize]);
 
-  const resizedBy =
-    Platform.OS === "android" && closedWindow.current.width === width
-      ? Math.max(0, closedWindow.current.height - height)
-      : 0;
-
-  return { keyboardVisible: imeHeight > 0, overlap: Math.max(0, imeHeight - resizedBy) };
+  const keyboardVisible = imeHeight > 0 && !androidViewportRestored;
+  return { keyboardVisible, overlap: keyboardVisible ? Math.max(0, imeHeight - accountedResize) : 0 };
 }
 
 /**

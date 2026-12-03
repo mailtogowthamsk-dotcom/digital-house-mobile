@@ -7,7 +7,7 @@ import {
   Pressable,
   RefreshControl
 } from "react-native";
-import { useNavigation, useFocusEffect } from "@react-navigation/native";
+import { useNavigation, useFocusEffect, useRoute } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useProfile } from "../../hooks/useProfile";
@@ -17,6 +17,7 @@ import { typography } from "../../theme/typography";
 import { spacing, radius } from "../../theme/spacing";
 import { messages } from "../../theme/messages";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { HeaderBackButton } from "../../components/ui/HeaderBackButton";
 import {
   ProfileHeader,
   PersonalInfoSection,
@@ -28,33 +29,27 @@ import {
   ProfileSkeleton
 } from "../../components/profile";
 import { MemberBenefitsProfileSection } from "../../components/profile/MemberBenefitsProfileSection";
-import { BottomTabBar, FLOATING_TAB_BAR_HEIGHT } from "../../components/home";
-import type { TabId } from "../../components/home/BottomTabBar";
-import { handleMainTabPress } from "../../navigation/mainTabs";
+import { FLOATING_TAB_BAR_HEIGHT } from "../../components/home";
 
 /** Profile Screen – overview + links to My Posts / My Activity screens. */
 export function ProfileScreen() {
   const { refreshSession, signOut, user } = useAuth();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
+  const isMainTab = useRoute().name === "Profile";
   const { colors } = useTheme();
   const { profile, loading, error, refetch } = useProfile();
   const [refreshing, setRefreshing] = useState(false);
   const [logoutDialogVisible, setLogoutDialogVisible] = useState(false);
 
-  const tabBottomPad = Math.max(insets.bottom, 8) + FLOATING_TAB_BAR_HEIGHT + 16;
-
-  const onTabPress = useCallback(
-    (tab: TabId) => {
-      handleMainTabPress(navigation, "profile", tab);
-    },
-    [navigation]
-  );
+  const tabBottomPad = Math.max(insets.bottom, 8) + (isMainTab ? FLOATING_TAB_BAR_HEIGHT : 0) + 16;
 
   const s = useMemo(
     () =>
       StyleSheet.create({
         container: { flex: 1, backgroundColor: colors.background },
+        tabHeader: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: 16, backgroundColor: colors.surface },
+        tabTitle: { color: colors.text, fontSize: 16, fontWeight: "600" },
         centered: {
           justifyContent: "center",
           alignItems: "center",
@@ -248,35 +243,36 @@ export function ProfileScreen() {
     [onLogoutPress, logoutDialogVisible, onLogoutConfirm, onLogoutCancel]
   );
 
-  const tabBar = (
-    <BottomTabBar
-      activeTab="profile"
-      onTabPress={onTabPress}
-      bottomInset={insets.bottom}
-    />
+  const header = (
+    <View style={[s.tabHeader, { minHeight: 52 + insets.top, paddingTop: insets.top }]}>
+      <HeaderBackButton onPress={navigation.goBack} />
+      <Text accessibilityRole="header" style={s.tabTitle}>Profile</Text>
+    </View>
   );
 
   if (loading && !profile) {
     return (
       <View style={s.container}>
+        {header}
         <ProfileSkeleton />
-        {tabBar}
       </View>
     );
   }
 
   if (error && !profile) {
     return (
-      <View style={[s.container, s.centered]}>
-        <View style={s.errorIconWrap}>
-          <Ionicons name="cloud-offline-outline" size={48} color={colors.error} />
+      <View style={s.container}>
+        {header}
+        <View style={[s.container, s.centered]}>
+          <View style={s.errorIconWrap}>
+            <Ionicons name="cloud-offline-outline" size={48} color={colors.error} />
+          </View>
+          <Text style={s.errorTitle}>Couldn't load profile</Text>
+          <Text style={s.errorText}>{error.message || messages.error.loadProfile}</Text>
+          <Pressable style={({ pressed }) => [s.retryBtn, pressed && s.pressed]} onPress={refetch}>
+            <Text style={s.retryBtnText}>Try again</Text>
+          </Pressable>
         </View>
-        <Text style={s.errorTitle}>Couldn't load profile</Text>
-        <Text style={s.errorText}>{error.message || messages.error.loadProfile}</Text>
-        <Pressable style={({ pressed }) => [s.retryBtn, pressed && s.pressed]} onPress={refetch}>
-          <Text style={s.retryBtnText}>Try again</Text>
-        </Pressable>
-        {tabBar}
       </View>
     );
   }
@@ -285,6 +281,7 @@ export function ProfileScreen() {
 
   return (
     <View style={s.container}>
+      {header}
       <FlatList
         style={s.container}
         data={[]}
@@ -297,7 +294,6 @@ export function ProfileScreen() {
         }
         showsVerticalScrollIndicator={false}
       />
-      {tabBar}
     </View>
   );
 }

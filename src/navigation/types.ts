@@ -1,3 +1,11 @@
+import type { NavigatorScreenParams } from "@react-navigation/native";
+
+export type MainTabParamList = {
+  MainFeed: { tab?: "home" | "explore" } | undefined;
+  Messages: { folder?: "inbox" | "archived" | "blocked" } | undefined;
+  Profile: undefined;
+};
+
 export type RootStackParamList = {
   Landing: undefined;
   Registration: { googleEmail?: string; gender?: "Male" | "Female" } | undefined;
@@ -17,8 +25,7 @@ export type RootStackParamList = {
     profileImage?: string | null;
   };
   OtpVerify: { email: string };
-  Home: { tab?: "home" | "explore" | "messages" | "profile" } | undefined;
-  Profile: undefined;
+  Home: NavigatorScreenParams<MainTabParamList> | undefined;
   EditProfile: undefined;
   MyPosts: undefined;
   MyActivity: undefined;
@@ -43,6 +50,8 @@ export type RootStackParamList = {
   /** Trim long videos to ≤ 60s + pick cover frame. */
   VideoTrim: undefined;
   Menu: { messageCount?: number };
+  MenuProfile: undefined;
+  MenuMessages: MainTabParamList["Messages"];
   Settings: undefined;
   /** Catalog of published legal documents (Settings). */
   LegalIndex: undefined;
@@ -52,7 +61,6 @@ export type RootStackParamList = {
     documentKey?: string;
     slug?: string;
   };
-  Messages: { folder?: "inbox" | "archived" | "blocked" } | undefined;
   Chat: {
     otherUserId: number;
     name: string;

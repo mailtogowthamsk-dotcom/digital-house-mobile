@@ -1,3 +1,4 @@
+import { openMainTab } from "../../navigation/mainTabs";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
@@ -16,7 +17,6 @@ import { AvatarImage } from "../../components/ui/AvatarImage";
 import { HeaderBackButton } from "../../components/ui/HeaderBackButton";
 import { spacing, radius } from "../../theme/spacing";
 import type { HeaderActionId } from "../../components/home/Header";
-import { openMessagesInbox } from "../../navigation/openMessages";
 import { usePlatform } from "../../context/PlatformContext";
 import { MENU_FEATURE_MAP } from "../../api/platform.api";
 import { getHelpingHandsStats } from "../../api/helpingHands.api";
@@ -369,10 +369,10 @@ export function MenuScreen() {
   );
 
   const onActionPress = (actionId: HeaderActionId) => {
-    if (actionId === "posts" || actionId === "community") navigation.navigate("Home");
+    if (actionId === "posts" || actionId === "community") openMainTab(navigation, { screen: "MainFeed", params: { tab: "home" } });
     else if (actionId === "search-members") navigation.navigate("SearchMembers");
     else if (actionId === "connections") navigation.navigate("Connections");
-    else if (actionId === "messages") openMessagesInbox(navigation);
+    else if (actionId === "messages") navigation.navigate("MenuMessages");
     else if (actionId === "settings") navigation.navigate("Settings");
     else if (actionId === "jobs") navigation.navigate("JobsHome");
     else if (actionId === "marketplace") navigation.navigate("MarketplaceHome");
@@ -410,7 +410,7 @@ export function MenuScreen() {
         <View style={s.greeting}>
           <Pressable
             style={({ pressed }) => [s.greetingTop, pressed && s.greetingTopPressed]}
-            onPress={() => navigation.navigate("Profile")}
+            onPress={() => navigation.navigate("MenuProfile")}
             accessibilityRole="button"
             accessibilityLabel="Open your profile"
           >

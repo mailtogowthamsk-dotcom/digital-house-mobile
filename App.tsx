@@ -1,3 +1,6 @@
+import { MainTabNavigator } from "./src/navigation/MainTabNavigator";
+import { ProfileScreen } from "./src/screens/home/ProfileScreen";
+import { MessagesHubScreen } from "./src/screens/messages/MessagesHubScreen";
 import React, { useEffect, useMemo } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -37,8 +40,6 @@ import { SearchMembersScreen } from "./src/screens/members/SearchMembersScreen";
 import { MemberProfileScreen } from "./src/screens/members/MemberProfileScreen";
 import { MemberPostsScreen } from "./src/screens/members/MemberPostsScreen";
 import { ConnectionsScreen } from "./src/screens/members/ConnectionsScreen";
-import { HomeScreen } from "./src/screens/home/HomeScreen";
-import { ProfileScreen } from "./src/screens/home/ProfileScreen";
 import { EditProfileScreen } from "./src/screens/home/EditProfileScreen";
 import { MyPostsScreen } from "./src/screens/home/MyPostsScreen";
 import { MyActivityScreen } from "./src/screens/home/MyActivityScreen";
@@ -52,7 +53,6 @@ import { MenuScreen } from "./src/screens/home/MenuScreen";
 import { SettingsScreen } from "./src/screens/home/SettingsScreen";
 import { LegalIndexScreen } from "./src/screens/legal/LegalIndexScreen";
 import { LegalDocumentScreen } from "./src/screens/legal/LegalDocumentScreen";
-import { MessagesHubScreen } from "./src/screens/messages/MessagesHubScreen";
 import { ChatScreen } from "./src/screens/messages/ChatScreen";
 import { MatrimonyHomeScreen } from "./src/screens/matrimony/MatrimonyHomeScreen";
 import { AdvertisementsHomeScreen } from "./src/screens/advertisement/AdvertisementsHomeScreen";
@@ -190,12 +190,11 @@ function StackNavigator({ initialRoute }: { initialRoute: RootAuthRoute }) {
           component={SetUsernameScreen}
           options={{ headerShown: false }}
         />
-        <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Home" component={MainTabNavigator} options={{ headerShown: false }} />
         <Stack.Screen name="SearchMembers" component={SearchMembersScreen} options={{ title: "Find Members" }} />
         <Stack.Screen name="Connections" component={ConnectionsScreen} options={{ title: "Connections" }} />
         <Stack.Screen name="MemberProfile" component={MemberProfileScreen} options={{ title: "Member Profile" }} />
         <Stack.Screen name="MemberPosts" component={MemberPostsScreen} options={{ headerShown: false }} />
-        <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: "Profile" }} />
         <Stack.Screen name="EditProfile" component={EditProfileScreen} options={{ title: "Edit Profile" }} />
         <Stack.Screen name="MyPosts" component={MyPostsScreen} options={{ headerShown: false }} />
         <Stack.Screen name="MyActivity" component={MyActivityScreen} options={{ headerShown: false }} />
@@ -222,6 +221,8 @@ function StackNavigator({ initialRoute }: { initialRoute: RootAuthRoute }) {
           options={{ headerShown: false, animation: "slide_from_bottom" }}
         />
         <Stack.Screen name="Menu" component={MenuScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="MenuProfile" component={ProfileScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="MenuMessages" component={MessagesHubScreen} options={{ headerShown: false }} />
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: "Settings" }} />
         <Stack.Screen name="LegalIndex" component={LegalIndexScreen} options={{ title: "Legal" }} />
         <Stack.Screen name="LegalDocument" component={LegalDocumentScreen} options={{ title: "Legal" }} />
@@ -230,7 +231,6 @@ function StackNavigator({ initialRoute }: { initialRoute: RootAuthRoute }) {
           component={NotificationCenterScreen}
           options={{ headerShown: false }}
         />
-        <Stack.Screen name="Messages" component={MessagesHubScreen} options={{ headerShown: false }} />
         <Stack.Screen name="Chat" component={ChatScreen} options={{ headerShown: false }} />
         <Stack.Screen name="JobsHome" component={JobsHomeScreen} options={{ headerShown: false }} />
         <Stack.Screen name="JobApplicants" component={JobApplicantsScreen} options={{ headerShown: false }} />

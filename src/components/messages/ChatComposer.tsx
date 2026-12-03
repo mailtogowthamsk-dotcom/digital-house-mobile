@@ -1,4 +1,4 @@
-import React, { memo, useState } from "react";
+import React, { memo, useEffect, useState } from "react";
 import {
   View,
   TextInput,
@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { textFieldCompactPad } from "../../theme/textField";
+import { logChatLayout } from "../../utils/chatLayoutDiagnostics";
 
 const MIN_INPUT_HEIGHT = 44;
 const MAX_INPUT_HEIGHT = 120;
@@ -46,6 +47,7 @@ function ChatComposerComponent({
   colors
 }: Props) {
   const [focused, setFocused] = useState(false);
+  useEffect(() => logChatLayout("composer padding", { bottom: paddingBottom }), [paddingBottom]);
   const canSend = (value.trim().length > 0 || hasAttachment) && !sending;
 
   return (

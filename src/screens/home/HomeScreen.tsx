@@ -9,7 +9,6 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
   Animated,
-  Keyboard,
   Platform
 } from "react-native";
 import { useFocusEffect, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
@@ -23,7 +22,6 @@ import {
   BOTTOM_TAB_BAR_HEIGHT,
   DismissibleWelcomeCard,
   FeedPostCardRow,
-  BottomTabBar,
   FeedPostSkeleton
 } from "../../components/home";
 import type { FeedPostCardActions } from "../../components/home/FeedPostCardRow";
@@ -68,9 +66,8 @@ import { syncFeedImpressions } from "../../utils/feedImpressionTracker";
 import { emitPostUpdated } from "../../utils/postSync";
 import { promptReportPost } from "../../utils/promptReportPost";
 import { openMessagesInbox } from "../../navigation/openMessages";
-import { handleMainTabPress } from "../../navigation/mainTabs";
-import type { RootStackParamList } from "../../navigation/types";
-import type { TabId } from "../../components/home/BottomTabBar";
+import { openMainTab } from "../../navigation/mainTabs";
+import type { MainTabParamList } from "../../navigation/types";
 import { ExploreScreen } from "../explore/ExploreScreen";
 import { StoryTray } from "../../components/stories/StoryTray";
 import { getStoryTray, invalidateStoriesTray, type StoryGroup } from "../../api/stories.api";
@@ -100,7 +97,7 @@ function applyViewedStories(groups: StoryGroup[], viewedIds: ReadonlySet<number>
 export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const route = useRoute<RouteProp<RootStackParamList, "Home">>();
+  const route = useRoute<RouteProp<MainTabParamList, "MainFeed">>();
   const { signOut, user: authUser } = useAuth();
   const { colors } = useTheme();
   const welcomeCardVisible = useWelcomeCardVisible();
@@ -360,32 +357,11 @@ export function HomeScreen() {
     }
   }, [refetchAll, refreshing]);
 
-  const onTabPress = (tab: TabId) => {
-    if (tab === "create") {
-      navigation.navigate("CreatePost");
-      return;
-    }
-    if (tab === "home" && activeTab === "home") {
-      setFeedAdSlotVisible(false);
-      void onRefresh();
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
-      return;
-    }
-    if (tab === "home" || tab === "explore") {
-      if (tab !== activeTab) {
-        Keyboard.dismiss();
-        // Release media playback before showing the other pane.
-        clearFeedMediaFocus();
-        pauseAllFeedVideos();
-        navigation.setParams({ tab });
-      }
-      return;
-    }
-    // Leaving to Messages / Profile / etc. — pause but keep active id for resume.
-    Keyboard.dismiss();
-    pauseAllFeedVideos();
-    handleMainTabPress(navigation, activeTab, tab);
-  };
+  useEffect(() => navigation.addListener("homeTabReselect", () => {
+    setFeedAdSlotVisible(false);
+    void onRefresh();
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }), [navigation, onRefresh]);
 
   const onMenuPress = useCallback(() => {
     navigation.navigate("Menu", {
@@ -562,7 +538,7 @@ export function HomeScreen() {
     (liker: PostLiker) => {
       setLikesPostId(null);
       if (liker.isCurrentUser) {
-        navigation.navigate("Profile");
+        openMainTab(navigation, { screen: "Profile" });
         return;
       }
       navigation.navigate("MemberProfile", { userId: liker.userId });
@@ -754,7 +730,11 @@ export function HomeScreen() {
           </Pressable>
           <Pressable
             style={s.exploreButton}
-            onPress={() => navigation.setParams({ tab: "explore" })}
+            onPress={() => {
+              clearFeedMediaFocus();
+              pauseAllFeedVideos();
+              navigation.setParams({ tab: "explore" });
+            }}
             accessibilityRole="button"
           >
             <Text style={s.exploreText}>Explore</Text>
@@ -779,6 +759,7 @@ export function HomeScreen() {
         onNotificationPress={onNotificationPress}
         onMessagePress={onMessagePress}
         onMenuPress={onMenuPress}
+        onBackPress={showExplore ? navigation.goBack : undefined}
         hideProgress={headerHideProgress}
         topInset={insets.top}
       />
@@ -870,11 +851,6 @@ export function HomeScreen() {
         onNavigateFindMembers={() => navigation.navigate("SearchMembers")}
       />
 
-      <BottomTabBar
-        activeTab={activeTab}
-        onTabPress={onTabPress}
-        bottomInset={insets.bottom}
-      />
     </View>
   );
 }

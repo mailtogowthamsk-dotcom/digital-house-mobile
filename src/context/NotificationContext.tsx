@@ -7,12 +7,16 @@ import React, {
   useRef,
   useState
 } from "react";
+import { AppState } from "react-native";
 import {
   getNotificationCounts,
   type NotificationItem,
   type UnreadCounts
 } from "../api/notifications.api";
 import { subscribeNotifications } from "../realtime/notificationsRealtime";
+import {
+  registerGlobalMessageHandler, registerGlobalDeletedHandler, registerGlobalConversationDeletedHandler
+} from "../realtime/chatRealtime";
 import { InAppNotificationBanner } from "../components/notifications/InAppNotificationBanner";
 import { useAuth } from "./AuthContext";
 import { setBadgeCount } from "../services/pushNotifications";
@@ -63,6 +67,33 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       // Keep the last successful count while offline.
     }
   }, [accountId]);
+  useEffect(() => {
+    if (accountId == null) return;
+    const listener = Symbol("unread-messages");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRefresh = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void refreshUnreadMessages();
+      }, 250);
+    };
+    registerGlobalMessageHandler(listener, (message) => {
+      if (message.recipientId === accountId) scheduleRefresh();
+    });
+    registerGlobalDeletedHandler(listener, scheduleRefresh);
+    registerGlobalConversationDeletedHandler(listener, scheduleRefresh);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") scheduleRefresh();
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+      registerGlobalMessageHandler(listener, null);
+      registerGlobalDeletedHandler(listener, null);
+      registerGlobalConversationDeletedHandler(listener, null);
+    };
+  }, [accountId, refreshUnreadMessages]);
   const [counts, setCounts] = useState<UnreadCounts>(defaultCounts);
   const [banner, setBanner] = useState<BannerState>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

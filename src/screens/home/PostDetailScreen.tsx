@@ -1,3 +1,4 @@
+import { openMainTab } from "../../navigation/mainTabs";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   View,
@@ -2038,7 +2039,7 @@ export function PostDetailScreen() {
         onUserPress={(liker: PostLiker) => {
           setLikesOpen(false);
           if (liker.isCurrentUser) {
-            navigation.navigate("Profile");
+            openMainTab(navigation, { screen: "Profile" });
             return;
           }
           navigation.navigate("MemberProfile", { userId: liker.userId });

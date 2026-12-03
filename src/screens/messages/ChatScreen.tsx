@@ -41,6 +41,7 @@ import { ackUndeliveredMessages } from "../../realtime/deliveryRealtime";
 import { useChatSocket } from "../../hooks/useChatSocket";
 import { useChatTyping } from "../../hooks/useChatTyping";
 import { useAppResume } from "../../hooks/useAppResume";
+import { useNotifications } from "../../context/NotificationContext";
 import { useChatLayout } from "../../hooks/useChatLayout";
 import { ChatPanel } from "../../components/messages/ChatPanel";
 import { HeaderBackButton } from "../../components/ui/HeaderBackButton";
@@ -51,6 +52,7 @@ import { openSharedStoryInViewer } from "../../utils/openSharedStory";
 import { useAuth } from "../../context/AuthContext";
 import type { RootStackParamList } from "../../navigation/types";
 import { sharedPostFromDraft, type ChatShareDraft } from "../../navigation/chatShare";
+import { openMessagesInbox } from "../../navigation/openMessages";
 
 type ChatParams = RootStackParamList["Chat"];
 
@@ -60,8 +62,14 @@ const HISTORY_LIMIT = 30;
 
 export function ChatScreen() {
   const navigation = useNavigation<any>();
+  const { refreshUnreadMessages } = useNotifications();
   const isFocused = useIsFocused();
   const route = useRoute<RouteProp<{ Chat: ChatParams }, "Chat">>();
+  const leaveChat = useCallback(() => {
+    if (!navigation.isFocused()) return;
+    if (navigation.canGoBack()) navigation.goBack();
+    else openMessagesInbox(navigation);
+  }, [navigation]);
   const { colors } = useTheme();
   const layout = useChatLayout();
   const { user: authUser } = useAuth();
@@ -442,11 +450,13 @@ export function ChatScreen() {
   const markReadNow = useCallback(async () => {
     const sock = getSocketInstance();
     if (sock?.connected) {
-      sock.emit("message:read", { withUserId: otherUserId });
+      sock.emit("message:read", { withUserId: otherUserId }, (response?: { ok: boolean }) => {
+        if (response?.ok) void refreshUnreadMessages();
+      });
       return;
     }
-    await markRead(otherUserId).catch(() => {});
-  }, [otherUserId]);
+    await markRead(otherUserId).then(refreshUnreadMessages).catch(() => {});
+  }, [otherUserId, refreshUnreadMessages]);
 
   useEffect(() => {
     if (!isFocused) return;
@@ -490,7 +500,7 @@ export function ChatScreen() {
       // Deleter already navigates after the REST call succeeds.
       if (Number(deletedByUserId) === Number(meId)) return;
       appAlert("Chat deleted", "This conversation was deleted.");
-      navigation.goBack();
+      leaveChat();
     },
     onTyping: applyPeerTyping,
     onIncomingFromOther: (_m, _sock) => {
@@ -744,7 +754,7 @@ export function ChatScreen() {
                         "Archived",
                         "This chat moved to Messages → Archived. You can unarchive it anytime."
                       );
-                      navigation.goBack();
+                      leaveChat();
                     } else {
                       appAlert("Unarchived", "This chat is back in your Inbox.");
                     }
@@ -771,7 +781,7 @@ export function ChatScreen() {
                           try {
                             await deleteConversation(otherUserId);
                             appAlert("Deleted", "Chat deleted successfully.");
-                            navigation.goBack();
+                            leaveChat();
                           } catch (e: unknown) {
                             appAlert(
                               "Error",
@@ -820,7 +830,7 @@ export function ChatScreen() {
     [colors]
   );
 
-  const backButton = <HeaderBackButton onPress={() => navigation.goBack()} />;
+  const backButton = <HeaderBackButton onPress={leaveChat} />;
 
   const optionsButton = (
     <Pressable style={styles.optionsBtn} onPress={openChatOptions} hitSlop={8}>
@@ -963,10 +973,10 @@ export function ChatScreen() {
         horizontalPadding={layout.horizontalPadding}
         composerPaddingBottom={layout.composerPaddingBottom}
         chatKeyboardInset={layout.chatKeyboardInset}
-        keyboardVisible={layout.keyboardVisible}
+        nativePhoneResize={layout.nativePhoneResize}
         peerTyping={typing.peerTyping}
         loadingOlder={loadingOlder}
-        onLoadOlder={() => void loadOlderMessages()}
+        onLoadOlder={loadOlderMessages}
         otherAvatarUri={otherAvatarUri}
         headerAvatarUri={otherAvatarUri}
         colors={panelColors}

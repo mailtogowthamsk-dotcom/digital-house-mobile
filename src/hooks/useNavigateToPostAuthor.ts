@@ -1,3 +1,4 @@
+import { openMainTab } from "../navigation/mainTabs";
 import { useCallback } from "react";
 import { useNavigation } from "@react-navigation/native";
 import { useAuth } from "../context/AuthContext";
@@ -12,7 +13,7 @@ export function useNavigateToPostAuthor() {
       if (!authorUserId && !authorUsername) return;
 
       if (user?.id != null && authorUserId === user.id) {
-        navigation.navigate("Profile");
+        openMainTab(navigation, { screen: "Profile" });
         return;
       }
 

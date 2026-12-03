@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
+import { openMainTab } from "../../navigation/mainTabs";
 import { useTheme } from "../../theme/ThemeContext";
 import { getImageUrl } from "../../api/client";
 import { hapticSendMessage } from "../../utils/chatHaptics";
@@ -43,9 +44,7 @@ import { ChatPanel } from "../../components/messages/ChatPanel";
 import type { ChatMessageListHandle } from "../../components/messages/ChatMessageList";
 import { mergeChatMessages } from "../../utils/mergeChatMessages";
 import { mergeById } from "../../utils/mergeById";
-import { BottomTabBar, FLOATING_TAB_BAR_HEIGHT } from "../../components/home";
-import type { TabId } from "../../components/home/BottomTabBar";
-import { handleMainTabPress } from "../../navigation/mainTabs";
+import { FLOATING_TAB_BAR_HEIGHT } from "../../components/home";
 import {
   listBlockedMembers,
   unblockMember,
@@ -65,7 +64,11 @@ type SelectedChat = {
 
 export function MessagesHubScreen() {
   const navigation = useNavigation<any>();
-  const route = useRoute<RouteProp<{ Messages: { folder?: MessagesFolder } | undefined }, "Messages">>();
+  const focused = useIsFocused();
+  const route = useRoute<RouteProp<
+    Record<"Messages" | "MenuMessages", { folder?: MessagesFolder } | undefined>
+  >>();
+  const isMainTab = route.name === "Messages";
   const layout = useChatLayout();
   const { colors } = useTheme();
   const { user: authUser } = useAuth();
@@ -188,6 +191,7 @@ export function MessagesHubScreen() {
   const folderRef = useRef(folder);
   folderRef.current = folder;
   const threadsLenRef = useRef(0);
+  const refreshInboxOnFocus = useRef(true);
   threadsLenRef.current = threads.length;
 
   const applyPresence = useCallback((data: Thread[]) => {
@@ -357,8 +361,9 @@ export function MessagesHubScreen() {
         setChatAccess(null);
         setLoadingChat(false);
       }
-      // Phone: returning from Chat must not reuse the 45s threads TTL (stale lastMessage).
-      // Soft only when a list is already on screen — first open still owns the spinner.
+      // Keep loaded pages when switching tabs. Reconcile after leaving for a dedicated chat.
+      if (!refreshInboxOnFocus.current) return;
+      refreshInboxOnFocus.current = false;
       scheduleLoadThreads(undefined, {
         force: true,
         soft: threadsLenRef.current > 0
@@ -393,6 +398,7 @@ export function MessagesHubScreen() {
       };
 
       if (!layout.isSplit) {
+        refreshInboxOnFocus.current = true;
         navigation.navigate("Chat", {
           otherUserId: other.id,
           name: other.name,
@@ -576,7 +582,7 @@ export function MessagesHubScreen() {
         mergeSplitMessageRef.current(m);
       }
 
-      applyInboxMessage(m, meId, isOpenInSplit);
+      applyInboxMessage(m, meId, isOpenInSplit && navigation.isFocused());
     });
 
     const deletedHandlerId = Symbol("hub-deleted");
@@ -619,7 +625,7 @@ export function MessagesHubScreen() {
       registerGlobalConversationDeletedHandler(conversationDeletedHandlerId, null);
       unsubPresence();
     };
-  }, [loadThreads, meId, selectedUser?.id, layout.isSplit, applyInboxMessage]);
+  }, [loadThreads, meId, selectedUser?.id, layout.isSplit, applyInboxMessage, navigation]);
 
   /**
    * Watch presence for every peer in the list. Transitions are delivered to
@@ -697,7 +703,7 @@ export function MessagesHubScreen() {
 
   useChatSocket(
     selectedUser?.id ?? null,
-    layout.isSplit && !!selectedUser,
+    focused && layout.isSplit && !!selectedUser,
     {
       onMessage: mergeSplitMessage,
       onDelivered: ({ messageId, deliveredAt }) => {
@@ -820,22 +826,12 @@ export function MessagesHubScreen() {
 
   const keyThread = useCallback((t: Thread) => String(t.otherUser.id), []);
 
-  const tabBottomPad = Math.max(layout.insets.bottom, 8) + FLOATING_TAB_BAR_HEIGHT + 16;
+  const tabBottomPad = Math.max(layout.insets.bottom, 8) + (isMainTab ? FLOATING_TAB_BAR_HEIGHT : 0) + 16;
 
-  const onTabPress = useCallback(
-    (tab: TabId) => {
-      handleMainTabPress(navigation, "messages", tab);
-    },
-    [navigation]
-  );
-
-  const tabBar = (
-    <BottomTabBar
-      activeTab="messages"
-      onTabPress={onTabPress}
-      bottomInset={layout.insets.bottom}
-    />
-  );
+  const hideDock = layout.isSplit && Boolean(selectedUser) && layout.keyboardVisible;
+  useLayoutEffect(() => {
+    if (isMainTab) navigation.setOptions({ hideDock });
+  }, [navigation, hideDock, isMainTab]);
 
   const handleUnblockMember = useCallback(
     (member: BlockedMember) => {
@@ -864,6 +860,7 @@ export function MessagesHubScreen() {
 
   const openBlockedMember = useCallback(
     (member: BlockedMember) => {
+      refreshInboxOnFocus.current = true;
       navigation.navigate("Chat", {
         otherUserId: member.id,
         name: member.fullName,
@@ -874,8 +871,11 @@ export function MessagesHubScreen() {
   );
 
   const onThreadPanelBack = useCallback(() => {
-    navigation.goBack();
-  }, [navigation]);
+    if (!navigation.isFocused()) return;
+    if (isMainTab) navigation.navigate("MainFeed", { tab: "home" });
+    else if (navigation.canGoBack()) navigation.goBack();
+    else openMainTab(navigation, { screen: "MainFeed", params: { tab: "home" } });
+  }, [isMainTab, navigation]);
 
   const onThreadPanelSearch = useCallback(() => {
     navigation.navigate("SearchMembers", { context: "messages" });
@@ -963,12 +963,10 @@ export function MessagesHubScreen() {
         edges={["top", "left", "right"]}
       >
         <View style={styles.fill}>{threadPanel}</View>
-        {tabBar}
       </SafeAreaView>
     );
   }
 
-  const showTabBar = !selectedUser || !layout.keyboardVisible;
 
   return (
     <SafeAreaView
@@ -978,7 +976,7 @@ export function MessagesHubScreen() {
     >
       <View style={styles.splitRow}>
         {threadPanel}
-        <View style={[styles.chatColumn, { paddingBottom: showTabBar ? tabBottomPad : 0 }]}>
+        <View style={[styles.chatColumn, { paddingBottom: hideDock ? 0 : tabBottomPad }]}>
           {selectedUser ? (
             <ChatPanel
               title={selectedUser.fullName}
@@ -1006,10 +1004,9 @@ export function MessagesHubScreen() {
               horizontalPadding={layout.horizontalPadding}
               composerPaddingBottom={layout.composerPaddingBottom}
               chatKeyboardInset={layout.chatKeyboardInset}
-              keyboardVisible={layout.keyboardVisible}
               peerTyping={typing.peerTyping}
               loadingOlder={loadingOlder}
-              onLoadOlder={() => void loadOlderMessages()}
+              onLoadOlder={loadOlderMessages}
               otherAvatarUri={getImageUrl(selectedUser.profileImage)}
               headerAvatarUri={getImageUrl(selectedUser.profileImage)}
               colors={panelColors}
@@ -1031,7 +1028,6 @@ export function MessagesHubScreen() {
           )}
         </View>
       </View>
-      {showTabBar ? tabBar : null}
     </SafeAreaView>
   );
 }
