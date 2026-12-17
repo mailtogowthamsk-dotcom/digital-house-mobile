@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
+import Animated, { ReduceMotion, useAnimatedScrollHandler, useSharedValue, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import React, { useCallback, useEffect, useLayoutEffect, useState, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -6,9 +8,6 @@ import {
   FlatList,
   RefreshControl,
   Pressable,
-  NativeSyntheticEvent,
-  NativeScrollEvent,
-  Animated,
   Platform
 } from "react-native";
 import { useFocusEffect, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
@@ -150,9 +149,12 @@ export function HomeScreen() {
   const commentPostIdRef = useRef<string | null>(null);
   const listRef = useRef<FlatList<PostCardData>>(null);
   const focusRefreshRef = useRef(false);
-  const headerHideProgress = useRef(new Animated.Value(0)).current;
-  const lastScrollY = useRef(0);
-  const headerHiddenRef = useRef(false);
+  const headerHideProgress = useSharedValue(0);
+  const headerHidden = useSharedValue(false);
+  const feedScrollActive = useSharedValue(showHomeMedia);
+  useLayoutEffect(() => {
+    feedScrollActive.value = showHomeMedia;
+  }, [feedScrollActive, showHomeMedia]);
   const feedItemsRef = useRef<PostCardData[]>([]);
   const activeMediaSwitchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewabilityConfig = useRef({
@@ -164,6 +166,10 @@ export function HomeScreen() {
     visibleFeedPost.current = activeId;
     const next = buildMediaWindow(activeId, feedItemsRef.current);
     const current = getFeedMediaFocus();
+    if (activeMediaSwitchTimer.current) {
+      clearTimeout(activeMediaSwitchTimer.current);
+      activeMediaSwitchTimer.current = null;
+    }
     if (
       current.activeId === next.activeId &&
       current.preloadId === next.preloadId &&
@@ -171,7 +177,6 @@ export function HomeScreen() {
     ) {
       return;
     }
-    if (activeMediaSwitchTimer.current) clearTimeout(activeMediaSwitchTimer.current);
     // First assignment is applied synchronously: startup layout churn (header
     // growth) emits repeated viewability updates that keep
     // rescheduling the timer, which starves the very first activation.
@@ -192,7 +197,7 @@ export function HomeScreen() {
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: Array<{ item: PostCardData; isViewable: boolean; index: number | null }> }) => {
       if (!homePaneActive.current) return;
-      const { activeId } = pickActiveAndPreloadPostIds(viewableItems, feedItemsRef.current);
+      const { activeId } = pickActiveAndPreloadPostIds(viewableItems);
       queueMediaWindow(activeId);
       const visibleIds = viewableItems
         .filter((v) => v.isViewable && v.item?.id)
@@ -378,44 +383,37 @@ export function HomeScreen() {
   const onMessagePress = useCallback(() => {
     openMessagesInbox(navigation);
   }, [navigation]);
-  const onFeedScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (!homePaneActive.current) return;
-      const y = e.nativeEvent.contentOffset.y;
-      const dy = y - lastScrollY.current;
-      lastScrollY.current = y;
-      if (y <= 12) {
-        // The first card sits under the list header at offset 0, so it never reaches the
-        // viewability threshold. Viewability alone would leave the old (off-screen) post active.
-        queueMediaWindow(feedItemsRef.current[0]?.id ?? null);
-        if (headerHiddenRef.current) {
-          headerHiddenRef.current = false;
-          Animated.timing(headerHideProgress, {
-            toValue: 0,
-            duration: 200,
-            useNativeDriver: true
-          }).start();
-        }
-        return;
-      }
-      if (dy > HEADER_HIDE_DELTA && !headerHiddenRef.current) {
-        headerHiddenRef.current = true;
-        Animated.timing(headerHideProgress, {
-          toValue: 1,
-          duration: 220,
-          useNativeDriver: true
-        }).start();
-      } else if (dy < -HEADER_HIDE_DELTA && headerHiddenRef.current) {
-        headerHiddenRef.current = false;
-        Animated.timing(headerHideProgress, {
-          toValue: 0,
-          duration: 220,
-          useNativeDriver: true
-        }).start();
-      }
-    },
-    [headerHideProgress, queueMediaWindow]
-  );
+  const activateFirstFeedPost = useCallback(() => {
+    queueMediaWindow(feedItemsRef.current[0]?.id ?? null);
+  }, [queueMediaWindow]);
+
+  const onFeedScroll = useAnimatedScrollHandler<{
+    previousY?: number;
+    directionDistance?: number;
+    wasAtTop?: boolean;
+  }>((event, context) => {
+    if (!feedScrollActive.value) return;
+    const y = Math.max(0, event.contentOffset.y);
+    const delta = y - (context.previousY ?? y);
+    context.previousY = y;
+    const atTop = y <= 12;
+    if (atTop && context.wasAtTop !== true) scheduleOnRN(activateFirstFeedPost);
+    context.wasAtTop = atTop;
+
+    // Accumulate short movements so a gentle drag can still move the header.
+    const distance = context.directionDistance ?? 0;
+    const nextDistance = Math.sign(delta) === Math.sign(distance) ? distance + delta : delta;
+    context.directionDistance = atTop ? 0 : nextDistance;
+    const shouldHide = !atTop && (nextDistance > HEADER_HIDE_DELTA ||
+      (headerHidden.value && nextDistance >= -HEADER_HIDE_DELTA));
+    if (shouldHide !== headerHidden.value) {
+      headerHidden.value = shouldHide;
+      headerHideProgress.value = withTiming(shouldHide ? 1 : 0, {
+        duration: 210,
+        reduceMotion: ReduceMotion.System
+      });
+    }
+  });
 
   const realtimeHandlers = useMemo(
     () => ({
@@ -767,7 +765,7 @@ export function HomeScreen() {
 
       <View style={s.feedList}>
         <TabCrossfadePane paneKey="home" transition={feedTransition} backgroundColor={colors.background}>
-          <FlatList
+          <Animated.FlatList
             ref={listRef}
             style={s.feedList}
             data={feedItems}
@@ -782,13 +780,13 @@ export function HomeScreen() {
             scrollsToTop={!showExplore}
             onEndReachedThreshold={0.35}
             onScroll={onFeedScroll}
-            scrollEventThrottle={FEED_FLATLIST_PERF.scrollEventThrottle}
+            scrollEventThrottle={16}
             onViewableItemsChanged={onViewableItemsChanged}
             viewabilityConfig={viewabilityConfig}
             removeClippedSubviews={FEED_FLATLIST_PERF.removeClippedSubviews}
             maxToRenderPerBatch={FEED_FLATLIST_PERF.maxToRenderPerBatch}
-            windowSize={FEED_FLATLIST_PERF.windowSize}
-            updateCellsBatchingPeriod={FEED_FLATLIST_PERF.updateCellsBatchingPeriod}
+            windowSize={Platform.OS === "android" ? 7 : FEED_FLATLIST_PERF.windowSize}
+            updateCellsBatchingPeriod={Platform.OS === "android" ? 45 : FEED_FLATLIST_PERF.updateCellsBatchingPeriod}
             initialNumToRender={FEED_FLATLIST_PERF.initialNumToRender}
             contentContainerStyle={feedContentStyle}
             showsVerticalScrollIndicator={false}

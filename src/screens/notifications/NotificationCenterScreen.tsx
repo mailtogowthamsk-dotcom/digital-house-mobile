@@ -74,12 +74,12 @@ export function NotificationCenterScreen() {
   );
 
   const load = useCallback(
-    async (pageNum = 1, append = false, category = tab) => {
+    async (pageNum = 1, append = false, pullToRefresh = false) => {
       const gen = ++loadGen.current;
       if (append) setLoadingMore(true);
-      else if (!refreshing) setLoading(true);
+      else if (!pullToRefresh) setLoading(true);
       try {
-        const res = await getNotifications(pageNum, PAGE_SIZE, category);
+        const res = await getNotifications(pageNum, PAGE_SIZE, tab);
         if (gen !== loadGen.current) return;
         const nextItems = collapseMessageNotifications(res.items);
         setItems((prev) =>
@@ -98,13 +98,13 @@ export function NotificationCenterScreen() {
         }
       }
     },
-    [refreshing, setCounts, tab]
+    [setCounts, tab]
   );
 
   useFocusEffect(
     useCallback(() => {
-      void load(1, false, tab);
-    }, [load, tab])
+      void load();
+    }, [load])
   );
 
   useFocusEffect(
@@ -156,7 +156,6 @@ export function NotificationCenterScreen() {
   const onTab = (id: NotificationCategory) => {
     if (id === tab) return;
     setTab(id);
-    void load(1, false, id);
   };
 
   const markItemReadLocal = useCallback((id: number) => {
@@ -343,12 +342,12 @@ export function NotificationCenterScreen() {
               tintColor={colors.primary}
               onRefresh={() => {
                 setRefreshing(true);
-                void load(1, false);
+                void load(1, false, true);
               }}
             />
           }
           onEndReached={() => {
-            if (!loadingMore && hasMore) void load(page + 1, true);
+            if (!loading && !refreshing && !loadingMore && hasMore) void load(page + 1, true);
           }}
           onEndReachedThreshold={0.35}
           ListFooterComponent={

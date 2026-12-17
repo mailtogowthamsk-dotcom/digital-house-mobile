@@ -3,14 +3,15 @@ import { PostAttachmentCarousel } from "./PostAttachmentCarousel";
  * Content-first feed post — Instagram-style video (full-bleed + overlay header).
  */
 
-import React, { useMemo, useRef, useCallback, useEffect, useState, memo } from "react";
-import { View, Text, StyleSheet, Pressable, Animated, Easing } from "react-native";
+import React, { useMemo, useRef, useCallback, useEffect, memo } from "react";
+import { View, Text, StyleSheet, Pressable } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { PostMedia } from "./PostMedia";
 import { PostHeader } from "./PostHeader";
 import { PostCaption } from "./PostCaption";
 import { PostActions } from "./PostActions";
+import { PostLikeBurst, usePostLikeBurst } from "./PostLikeBurst";
 import { CommentPreview } from "./CommentPreview";
 import { JobFeedBlock } from "./JobFeedBlock";
 import { MarketplaceFeedBlock } from "./MarketplaceFeedBlock";
@@ -88,10 +89,6 @@ export type PostCardData = {
 };
 
 const DOUBLE_TAP_DELAY_MS = 280;
-const HEART_SIZE = 88;
-const GLOW_SIZE = 120;
-const HEART_COLOR = "#E91E63";
-const GLOW_COLOR = "rgba(233, 30, 99, 0.45)";
 
 function isVideoPost(post: PostCardData): boolean {
   const t = (post.mediaType || "").toLowerCase();
@@ -147,12 +144,7 @@ function PostCardInner({
   const { colors, mode } = useTheme();
   const lastTapTime = useRef(0);
   const singleTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [heartVisible, setHeartVisible] = useState(false);
-  const [heartPosition, setHeartPosition] = useState({ x: 0, y: 0 });
-  const heartScale = useRef(new Animated.Value(0)).current;
-  const heartOpacity = useRef(new Animated.Value(1)).current;
-  const glowScale = useRef(new Animated.Value(0)).current;
-  const glowOpacity = useRef(new Animated.Value(0.6)).current;
+  const { onMediaLayout, play: playLikeBurst, likePulse, ...heart } = usePostLikeBurst();
 
   const carousel = post.mediaAttachments && post.mediaAttachments.length > 1 ? post.mediaAttachments : null;
   const video = !carousel && isVideoPost(post);
@@ -165,65 +157,14 @@ function PostCardInner({
   const isMediaPreload = isMediaPreloadProp ?? Boolean(post.isMediaPreload);
   const isMediaRetain = isMediaRetainProp ?? Boolean(post.isMediaRetain);
 
-  const runHeartAnimation = useCallback(() => {
-    heartScale.setValue(0);
-    heartOpacity.setValue(1);
-    glowScale.setValue(0);
-    glowOpacity.setValue(0.6);
-    setHeartVisible(true);
-
-    Animated.parallel([
-      Animated.spring(heartScale, {
-        toValue: 1.15,
-        friction: 5.5,
-        tension: 140,
-        useNativeDriver: true
-      }),
-      Animated.timing(glowScale, {
-        toValue: 1.65,
-        duration: 520,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      }),
-      Animated.timing(glowOpacity, {
-        toValue: 0,
-        duration: 520,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true
-      }),
-      Animated.sequence([
-        Animated.delay(220),
-        Animated.timing(heartOpacity, {
-          toValue: 0,
-          duration: 480,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true
-        })
-      ])
-    ]).start(({ finished }) => {
-      if (finished) setHeartVisible(false);
-    });
-  }, [heartScale, heartOpacity, glowScale, glowOpacity]);
-
   const triggerDoubleTapLike = useCallback(
-    (x?: number, y?: number) => {
-      if (!onDoubleTap || post.likedByMe) return;
-      if (x != null && y != null) {
-        const overlaySize = GLOW_SIZE * 1.2;
-        setHeartPosition({ x: x - overlaySize / 2, y: y - overlaySize / 2 });
-      }
-      runHeartAnimation();
-      onDoubleTap();
+    (x: number, y: number) => {
+      if (!onDoubleTap) return;
+      playLikeBurst(x, y);
+      if (!post.likedByMe) onDoubleTap();
     },
-    [onDoubleTap, post.likedByMe, runHeartAnimation]
+    [onDoubleTap, playLikeBurst, post.likedByMe]
   );
-
-  /** Stable — avoids new function identity breaking PostMedia / FeedVideoPlayer memo. */
-  const onMediaDoubleTapLike = useCallback(() => {
-    if (!onDoubleTap || post.likedByMe) return;
-    setHeartPosition({ x: 80, y: 140 });
-    triggerDoubleTapLike();
-  }, [onDoubleTap, post.likedByMe, triggerDoubleTapLike]);
 
   const onRequestPlay = useCallback(() => {
     onActivateMedia?.(post.id);
@@ -326,44 +267,11 @@ function PostCardInner({
           overflow: "hidden",
           backgroundColor: colors.surfaceElevated
         },
-        heartOverlay: {
-          position: "absolute",
-          width: GLOW_SIZE * 1.2,
-          height: GLOW_SIZE * 1.2,
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 10,
-          pointerEvents: "none"
-        },
-        heartGlow: {
-          position: "absolute",
-          width: GLOW_SIZE,
-          height: GLOW_SIZE,
-          left: (GLOW_SIZE * 1.2 - GLOW_SIZE) / 2,
-          top: (GLOW_SIZE * 1.2 - GLOW_SIZE) / 2,
-          borderRadius: GLOW_SIZE / 2,
-          backgroundColor: GLOW_COLOR
-        },
-        heartIconWrap: { alignItems: "center", justifyContent: "center" }
       }),
     [colors, mode, video, fullWidth]
   );
 
-  const heartLayer = heartVisible ? (
-    <View
-      style={[s.heartOverlay, { left: heartPosition.x, top: heartPosition.y }]}
-      pointerEvents="none"
-    >
-      <Animated.View
-        style={[s.heartGlow, { transform: [{ scale: glowScale }], opacity: glowOpacity }]}
-      />
-      <Animated.View
-        style={[s.heartIconWrap, { transform: [{ scale: heartScale }], opacity: heartOpacity }]}
-      >
-        <Ionicons name="heart" size={HEART_SIZE} color={HEART_COLOR} />
-      </Animated.View>
-    </View>
-  ) : null;
+  const heartLayer = onDoubleTap ? <PostLikeBurst {...heart} /> : null;
 
   const header = (
     <PostHeader
@@ -462,6 +370,7 @@ function PostCardInner({
   );
   const actions = (
     <PostActions
+      likePulse={likePulse}
       compact={fullWidth || hasVisualMedia}
       likedByMe={post.likedByMe}
       savedByMe={post.savedByMe}
@@ -487,7 +396,7 @@ function PostCardInner({
       ) : null}
 
       {video && post.imageUri ? (
-        <View style={s.videoStage}>
+        <View style={s.videoStage} onLayout={onMediaLayout}>
           <PostMedia
             mediaUrl={post.imageUri}
             mediaType={post.mediaType}
@@ -499,7 +408,7 @@ function PostCardInner({
             feedMode
             cornerRadius={0}
             onRequestPlay={onRequestPlay}
-            onDoubleTapLike={onDoubleTap && !post.likedByMe ? onMediaDoubleTapLike : undefined}
+            onDoubleTapLike={onDoubleTap ? triggerDoubleTapLike : undefined}
           />
           <LinearGradient
             colors={["rgba(0,0,0,0.55)", "rgba(0,0,0,0.2)", "transparent"]}
@@ -514,12 +423,18 @@ function PostCardInner({
         </View>
       ) : (
         <View>
-          {heartLayer}
           {header}
           {carousel ? (
             <View style={s.mediaPad}>
               <View style={s.mediaClip}>
-                <PostAttachmentCarousel items={carousel} active={isMediaActive} onRequestPlay={onRequestPlay} />
+                <PostAttachmentCarousel
+                  items={carousel}
+                  onMediaLayout={onMediaLayout}
+                  active={isMediaActive}
+                  onRequestPlay={onRequestPlay}
+                  onDoubleTapLike={onDoubleTap ? triggerDoubleTapLike : undefined}
+                />
+                {heartLayer}
               </View>
             </View>
           ) : post.galleryUrls && post.galleryUrls.length > 1 ? (
@@ -530,25 +445,27 @@ function PostCardInner({
               </View>
             </View>
           ) : post.imageUri ? (
-            <Pressable onPress={handleImageRegionPress}>
-              <View style={s.mediaPad}>
-                <View style={s.mediaClip}>
-                  <PostMedia
-                    mediaUrl={post.imageUri}
-                    mediaUrlFallbacks={post.imageUriFallbacks}
-                    mediaType={post.mediaType}
-                    thumbnailUrl={post.thumbnailUrl}
-                    videoDuration={post.videoDuration}
-                    isActive={isMediaActive}
-                    isPreload={isMediaPreload}
-                    isRetain={isMediaRetain}
-                    feedMode
-                    fullWidthImage={fullWidth}
-                    cornerRadius={0}
-                  />
-                </View>
+            <View style={s.mediaPad}>
+              <View style={s.mediaClip} onLayout={onMediaLayout}>
+                <PostMedia
+                  mediaUrl={post.imageUri}
+                  mediaUrlFallbacks={post.imageUriFallbacks}
+                  mediaType={post.mediaType}
+                  thumbnailUrl={post.thumbnailUrl}
+                  videoDuration={post.videoDuration}
+                  isActive={isMediaActive}
+                  isPreload={isMediaPreload}
+                  isRetain={isMediaRetain}
+                  feedMode
+                  fullWidthImage={fullWidth}
+                  cornerRadius={0}
+                />
+                {onDoubleTap ? (
+                  <Pressable style={StyleSheet.absoluteFill} onPress={handleImageRegionPress} accessible={false} />
+                ) : null}
+                {heartLayer}
               </View>
-            </Pressable>
+            </View>
           ) : null}
         </View>
       )}
@@ -559,6 +476,7 @@ function PostCardInner({
             {jobBlock}
             {comments}
             <PostActions
+              likePulse={likePulse}
               compact={hasImage || video}
               likedByMe={post.likedByMe}
               savedByMe={post.savedByMe}
@@ -576,6 +494,7 @@ function PostCardInner({
             {marketplaceBlock}
             {comments}
             <PostActions
+              likePulse={likePulse}
               compact={hasImage || video}
               likedByMe={post.likedByMe}
               savedByMe={post.savedByMe}
@@ -593,6 +512,7 @@ function PostCardInner({
             {helpBlock}
             {comments}
             <PostActions
+              likePulse={likePulse}
               compact={hasImage || video}
               likedByMe={post.likedByMe}
               savedByMe={post.savedByMe}

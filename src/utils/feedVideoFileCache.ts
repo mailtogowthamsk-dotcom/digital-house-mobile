@@ -13,11 +13,22 @@ const DIR = `${FileSystem.cacheDirectory ?? ""}feed-video-cache/`;
 const MAX_BYTES = 512 * 1024 * 1024;
 const META = `${DIR}index.json`;
 
-type MetaEntry = { file: string; bytes: number; at: number };
+type MetaEntry = { file: string; bytes: number; at: number; complete?: true };
 type MetaFile = Record<string, MetaEntry>;
 
 const memory = new Map<string, string>(); // pathKey -> localUri
 const inflight = new Map<string, Promise<string>>();
+let metadataUpdates = Promise.resolve();
+
+function updateMeta(update: (meta: MetaFile) => Promise<void>): Promise<void> {
+  const next = metadataUpdates.then(async () => {
+    const meta = await readMeta();
+    await update(meta);
+    await writeMeta(meta);
+  });
+  metadataUpdates = next.catch(() => {});
+  return next;
+}
 
 function hashKey(pathKey: string): string {
   let h = 2166136261;
@@ -76,7 +87,6 @@ async function evictIfNeeded(meta: MetaFile): Promise<MetaFile> {
     delete meta[k];
     memory.delete(k);
   }
-  await writeMeta(meta);
   return meta;
 }
 
@@ -96,7 +106,9 @@ export async function getLocalVideoUriIfExists(
   const file = localPathFor(pathKey, sticky);
   try {
     const info = await FileSystem.getInfoAsync(file);
-    if (info.exists && !info.isDirectory && (info.size ?? 0) > 0) {
+    const entry = (await readMeta())[pathKey];
+    if (entry?.complete && entry.file === file && info.exists && !info.isDirectory &&
+        info.size === entry.bytes) {
       memory.set(pathKey, file);
       markVideoUriWarmed(pathKey);
       return file;
@@ -125,28 +137,33 @@ export async function resolveCachedVideoUri(remoteUri: string): Promise<string> 
   const job = (async () => {
     await ensureDir();
     const file = localPathFor(pathKey, sticky);
+    const partial = `${file}.partial`;
     try {
-      // Drop any previous partial/corrupt file before download.
-      await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined);
-      const result = await FileSystem.downloadAsync(sticky, file);
-      if (result.status >= 200 && result.status < 300) {
-        const sizeInfo = await FileSystem.getInfoAsync(file);
+      // Expo may leave bytes on disk when a transfer is interrupted. Publish
+      // the stable playback path only after verifying the complete response.
+      await FileSystem.deleteAsync(partial, { idempotent: true }).catch(() => undefined);
+      const result = await FileSystem.downloadAsync(sticky, partial);
+      if (result.status === 200) {
+        const sizeInfo = await FileSystem.getInfoAsync(partial);
         const bytes = sizeInfo.exists && !sizeInfo.isDirectory ? sizeInfo.size ?? 0 : 0;
-        // Tiny/empty bodies are not playable MP4s (often HTML error pages).
-        if (bytes < 8_192) {
-          await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined);
-          return sticky;
-        }
-        let meta = await readMeta();
-        meta[pathKey] = { file, bytes, at: Date.now() };
-        meta = await evictIfNeeded(meta);
-        await writeMeta(meta);
+        const headers = Object.fromEntries(Object.entries(result.headers).map(([key, value]) => [key.toLowerCase(), value]));
+        const expected = Number(headers["content-length"]);
+        if (bytes < 8_192 || (expected > 0 && expected !== bytes) ||
+            headers["content-range"] || /^(?:text\/|application\/json)/i.test(headers["content-type"] ?? "")) return sticky;
+        await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined);
+        await FileSystem.moveAsync({ from: partial, to: file });
+        await updateMeta(async (meta) => {
+          meta[pathKey] = { file, bytes, at: Date.now(), complete: true };
+          await evictIfNeeded(meta);
+        });
         memory.set(pathKey, file);
         markVideoUriWarmed(pathKey);
         return file;
       }
     } catch {
       /* fall through */
+    } finally {
+      await FileSystem.deleteAsync(partial, { idempotent: true }).catch(() => undefined);
     }
     return sticky;
   })();
@@ -174,14 +191,11 @@ export async function invalidateCachedVideoUri(remoteOrLocal: string): Promise<v
   const mem = memory.get(pathKey);
   memory.delete(pathKey);
   try {
-    const meta = await readMeta();
-    const entry = meta[pathKey];
-    const file = entry?.file ?? mem ?? localPathFor(pathKey, sticky);
-    if (file) await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined);
-    if (meta[pathKey]) {
+    await updateMeta(async (meta) => {
+      const file = meta[pathKey]?.file ?? mem ?? localPathFor(pathKey, sticky);
+      await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined);
       delete meta[pathKey];
-      await writeMeta(meta);
-    }
+    });
   } catch {
     /* ignore */
   }

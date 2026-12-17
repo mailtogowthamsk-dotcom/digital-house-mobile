@@ -3,7 +3,8 @@
  */
 
 import React, { memo, useMemo } from "react";
-import { View, Text, StyleSheet, Pressable, Platform, Animated, Image } from "react-native";
+import { View, Text, StyleSheet, Pressable, Platform, Image } from "react-native";
+import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../../theme/ThemeContext";
@@ -40,7 +41,7 @@ type HeaderProps = {
   onMenuPress?: () => void;
   onBackPress?: () => void;
   /** 0 = fully visible, 1 = hidden (translated up). */
-  hideProgress?: Animated.Value;
+  hideProgress?: SharedValue<number>;
   topInset?: number;
 };
 
@@ -69,22 +70,10 @@ function HeaderInner({
       ? communityName.trim()
       : null;
 
-  const animStyle = hideProgress
-    ? {
-        transform: [
-          {
-            translateY: hideProgress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, -travel]
-            })
-          }
-        ],
-        opacity: hideProgress.interpolate({
-          inputRange: [0, 1],
-          outputRange: [1, 0.12]
-        })
-      }
-    : undefined;
+  const animStyle = useAnimatedStyle(() => {
+    const progress = hideProgress?.value ?? 0;
+    return { transform: [{ translateY: -travel * progress }], opacity: 1 - 0.88 * progress };
+  });
 
   const s = useMemo(
     () =>

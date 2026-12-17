@@ -27,22 +27,27 @@ import { useFeedAudioControls } from "../../hooks/useFeedAudioControls";
 import { registerFeedVideoPlayer, pauseOtherFeedVideos } from "../../media/feedVideoPlayback";
 import { setFeedAudioMuted } from "../../media/feedAudioState";
 import { markVideoUriWarmed } from "../../utils/videoUriWarmCache";
-import { FeedMediaLoader } from "./FeedMediaLoader";
+import { FeedVideoBuffering } from "./FeedMediaLoader";
+import { FEED_PROGRESS_INTERVAL_MS, FeedVideoProgress, useFeedVideoProgress } from "./FeedVideoProgress";
+import { FeedVideoSpeedBadge, useFeedVideoHoldSpeed } from "./FeedVideoHoldSpeed";
+import { useMediaTap, type MediaDoubleTap } from "./useMediaTap";
+import type { GestureResponderEvent } from "react-native";
 
 type Props = {
   uri: string;
   /** HTTPS/CDN original — used when file:// cache fails in WebView (common in Expo Go). */
   remoteUri?: string | null;
   thumbnailUrl?: string | null;
+  contentFit?: "contain" | "cover";
   height: number;
   isActive: boolean;
   isPreload: boolean;
   isRetain: boolean;
   style?: object;
   onTogglePlayRef?: React.MutableRefObject<(() => void) | null>;
-  onDoubleTapLike?: () => void;
+  onDoubleTapLike?: MediaDoubleTap;
   onLocalCacheFailed?: (localUri: string) => void;
-  onPlaybackError?: () => void;
+  onPlaybackError?: (resumeAt: number) => void;
 };
 
 function mediaBaseUrl(uri: string): string {
@@ -58,7 +63,7 @@ function mediaBaseUrl(uri: string): string {
   }
 }
 
-function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = false): string {
+function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = false, contentFit: "contain" | "cover" = "contain"): string {
   const src = JSON.stringify(uri);
   // Android WebView often rejects play() before canplay; muted autoplay is required by policy.
   return `<!DOCTYPE html>
@@ -68,8 +73,8 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
 <style>
   html,body{margin:0;padding:0;background:#0B1220;width:100%;height:100%;overflow:hidden}
-  video{position:absolute;top:-2px;left:-2px;width:calc(100% + 4px);height:calc(100% + 4px);object-fit:cover;background:#0B1220;display:block;border:0;outline:none}
-  ${fullscreen ? "video{inset:0;width:100%;height:100%;object-fit:contain;background:#000}" : ""}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:${fullscreen ? "contain" : contentFit};background:#0B1220;display:block;border:0;outline:none}
+  ${fullscreen ? "video{background:#000}" : ""}
 </style>
 </head>
 <body>
@@ -83,6 +88,10 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
   var playGen=0;
   var playBlocked=false;
   var mediaFailed=false;
+  var lastTime=0;
+  var lastProgressReport=0;
+  var lastProgress=Date.now();
+  var buffering=false;
   function post(msg){
     try{window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(msg);}catch(e){}
   }
@@ -93,13 +102,32 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
   }
   applyMuted(${muted ? "true" : "false"});
   v.src=src;
-  v.addEventListener('playing',function(){post('playing');});
+  v.addEventListener('playing',function(){buffering=false;lastProgress=Date.now();post('playing');});
+  v.addEventListener('waiting',function(){
+    if(wantPlay&&!userPaused&&!playBlocked&&!mediaFailed&&!buffering){buffering=true;post('buffering');}
+  });
+  v.addEventListener('timeupdate',function(){
+    if(v.currentTime!==lastTime){lastTime=v.currentTime;lastProgress=Date.now();}
+    var now=Date.now();
+    if(!wantPlay||userPaused||mediaFailed||v.paused||!isFinite(v.duration)||v.duration<=0)return;
+    if(now-lastProgressReport<${FEED_PROGRESS_INTERVAL_MS})return;
+    lastProgressReport=now;
+    post('progress:'+v.currentTime+':'+v.duration);
+  });
+  setInterval(function(){
+    if(!wantPlay||userPaused||playBlocked||mediaFailed||v.seeking)return;
+    if(Date.now()-lastProgress<6000)return;
+    mediaFailed=true;
+    playGen++;
+    v.pause();
+    post('stall:'+(v.currentTime||0));
+  },1000);
   v.addEventListener('pause',function(){post('paused');});
   v.addEventListener('error',function(){
     if(mediaFailed)return;
     mediaFailed=true;
     playGen++;
-    post('error:'+(v.error?v.error.code:0));
+    post('error:'+(v.error?v.error.code:0)+':'+(v.currentTime||0));
   });
   v.addEventListener('loadeddata',function(){post('ready');tryPlay();});
   v.addEventListener('canplay',function(){tryPlay();});
@@ -130,8 +158,10 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
     });
   }
   window.__dhSetMuted=function(m){applyMuted(m);};
+  window.__dhRate=function(rate){v.playbackRate=rate;};
   window.__dhPlay=function(retry){
     if(retry!==false)playBlocked=false;
+    if(!wantPlay||retry!==false)lastProgress=Date.now();
     userPaused=false;wantPlay=true;tryPlay();
   };
   window.__dhPause=function(){userPaused=true;wantPlay=false;playGen++;try{v.pause();}catch(e){}};
@@ -151,6 +181,7 @@ function AndroidFeedVideoInner({
   uri,
   remoteUri,
   thumbnailUrl,
+  contentFit = "contain",
   height,
   isActive,
   isPreload,
@@ -161,6 +192,8 @@ function AndroidFeedVideoInner({
   onLocalCacheFailed,
   onPlaybackError
 }: Props) {
+  const { progress, updateProgress, resetProgress } = useFeedVideoProgress();
+  useEffect(() => resetProgress(), [uri, resetProgress]);
   const playbackAllowed = usePlaybackAllowed();
   const { muted, toggleMute } = useFeedAudioControls();
   const insets = useSafeAreaInsets();
@@ -170,14 +203,13 @@ function AndroidFeedVideoInner({
   const pauseKeyRef = useRef({ uri: playUri });
   const [windowSize, setWindowSize] = useState(() => Dimensions.get("window"));
   const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [ready, setReady] = useState(false);
   const [errored, setErrored] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [posterMounted, setPosterMounted] = useState(true);
   const hasPaintedFrameRef = useRef(false);
   const userPausedRef = useRef(false);
-  const lastTapTime = useRef(0);
-  const singleTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const posterOpacity = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -199,10 +231,10 @@ function AndroidFeedVideoInner({
     playbackAllowed && ((isActive && !isPreload && !isRetain) || fullscreen) && !userPausedRef.current;
 
   const html = useMemo(
-    () => buildHtml(playUri, muted, shouldPlay),
+    () => buildHtml(playUri, muted, shouldPlay, false, contentFit),
     // Recreate document only when the clip identity changes — mute/play via JS.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [playUri]
+    [playUri, contentFit]
   );
 
   const hidePosterSmoothly = useCallback(() => {
@@ -228,6 +260,12 @@ function AndroidFeedVideoInner({
       /* webview gone */
     }
   }, []);
+  const setPlaybackRate = useCallback((rate: number) => {
+    inject(`window.__dhRate&&window.__dhRate(${rate})`);
+  }, [inject]);
+  const { holding, onLayout: onSpeedLayout, onPressIn: onSpeedPressIn, onPressOut: onSpeedPressOut, consumeHold } =
+    useFeedVideoHoldSpeed(playbackAllowed && isActive && !isPreload && !isRetain && !fullscreen &&
+      playing && !buffering && !errored, setPlaybackRate);
 
   const pauseSelf = useCallback(() => {
     inject("window.__dhPause&&window.__dhPause()");
@@ -281,22 +319,22 @@ function AndroidFeedVideoInner({
     return () => sub.remove();
   }, [fullscreen]);
 
-  useEffect(
-    () => () => {
-      if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
-    },
-    []
-  );
-
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
       const msg = e.nativeEvent.data;
-      if (msg === "playing") {
+      if (msg.startsWith("progress:")) {
+        const [, position, duration] = msg.split(":");
+        updateProgress(Number(position), Number(duration));
+      } else if (msg === "playing") {
         setPlaying(true);
+        setBuffering(false);
         setErrored(false);
         hidePosterSmoothly();
       } else if (msg === "paused") {
         setPlaying(false);
+        setBuffering(false);
+      } else if (msg === "buffering") {
+        setBuffering(true);
       } else if (msg === "ready") {
         setReady(true);
       } else if (msg === "force_muted") {
@@ -309,17 +347,24 @@ function AndroidFeedVideoInner({
         }
         setPlaying(false);
         setReady(true);
+      } else if (msg.startsWith("stall:")) {
+        if (playUri.startsWith("file://") || playUri.startsWith("/")) onLocalCacheFailed?.(playUri);
+        setBuffering(false);
+        setPlaying(false);
+        onPlaybackError?.(Math.max(0, Number(msg.slice(6)) || 0));
       } else if (msg.startsWith("error:")) {
+        const [, errorCode, playbackTime] = msg.split(":");
+        const resumeAt = Math.max(0, Number(playbackTime) || 0);
         const isLocal = playUri.startsWith("file://") || playUri.startsWith("/");
         if (__DEV__) {
           console.info("[AndroidFeedVideo] media fallback", {
             source: isLocal ? "cache" : "remote",
-            code: Number(msg.slice("error:".length))
+            code: Number(errorCode)
           });
         }
         const remote =
           remoteUri && !remoteUri.startsWith("file://") && remoteUri !== playUri ? remoteUri : null;
-        if (isLocal && remote && !fellBackRef.current) {
+        if (isLocal && remote && !fellBackRef.current && resumeAt === 0) {
           fellBackRef.current = true;
           onLocalCacheFailed?.(playUri);
           setPlayUri(remote);
@@ -334,10 +379,11 @@ function AndroidFeedVideoInner({
         setErrored(true);
         setReady(true);
         setPlaying(false);
-        onPlaybackError?.();
+        if (isLocal) onLocalCacheFailed?.(playUri);
+        onPlaybackError?.(resumeAt);
       }
     },
-    [hidePosterSmoothly, muted, playUri, remoteUri, onLocalCacheFailed, onPlaybackError, posterOpacity, uri]
+    [hidePosterSmoothly, muted, playUri, remoteUri, onLocalCacheFailed, onPlaybackError, posterOpacity, updateProgress, uri]
   );
 
   const togglePlay = useCallback(() => {
@@ -351,8 +397,6 @@ function AndroidFeedVideoInner({
     userPausedRef.current = false;
     pauseOtherFeedVideos(pauseKeyRef.current);
     inject("window.__dhPlay&&window.__dhPlay()");
-    setPlaying(true);
-    hidePosterSmoothly();
   }, [
     playbackAllowed,
     isPreload,
@@ -361,8 +405,7 @@ function AndroidFeedVideoInner({
     fullscreen,
     playing,
     pauseSelf,
-    inject,
-    hidePosterSmoothly
+    inject
   ]);
 
   useEffect(() => {
@@ -373,24 +416,14 @@ function AndroidFeedVideoInner({
     };
   }, [onTogglePlayRef, togglePlay]);
 
-  const handleSurfacePress = useCallback(() => {
-    const now = Date.now();
-    if (onDoubleTapLike && now - lastTapTime.current < 280) {
-      if (singleTapTimer.current) {
-        clearTimeout(singleTapTimer.current);
-        singleTapTimer.current = null;
-      }
-      lastTapTime.current = 0;
-      onDoubleTapLike();
+  const { onTap: onMediaTap, cancelTap } = useMediaTap(togglePlay, onDoubleTapLike);
+  const handleSurfacePress = useCallback((event: GestureResponderEvent) => {
+    if (consumeHold()) {
+      cancelTap();
       return;
     }
-    lastTapTime.current = now;
-    if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
-    singleTapTimer.current = setTimeout(() => {
-      singleTapTimer.current = null;
-      togglePlay();
-    }, 280);
-  }, [onDoubleTapLike, togglePlay]);
+    onMediaTap(event);
+  }, [cancelTap, consumeHold, onMediaTap]);
 
   const s = useMemo(
     () =>
@@ -467,7 +500,7 @@ function AndroidFeedVideoInner({
           <Image
             source={{ uri: thumbnailUrl }}
             style={s.poster}
-            contentFit="cover"
+            contentFit={contentFit}
             cachePolicy="memory-disk"
             transition={0}
           />
@@ -477,7 +510,7 @@ function AndroidFeedVideoInner({
   }
 
   const posterVisible = posterMounted && Boolean(thumbnailUrl);
-  const showLoader = !hasPaintedFrameRef.current && !ready && !errored && shouldPlay;
+  const showLoader = shouldPlay && !errored && (buffering || (!hasPaintedFrameRef.current && !ready));
   const showPausedGlyph =
     !showLoader && (!posterVisible || errored) && !playing && ready && isActive && !isRetain;
 
@@ -518,7 +551,7 @@ function AndroidFeedVideoInner({
             <Image
               source={{ uri: thumbnailUrl }}
               style={s.poster}
-              contentFit="cover"
+              contentFit={contentFit}
               cachePolicy="memory-disk"
               recyclingKey={thumbnailUrl.split("?")[0]}
               transition={0}
@@ -527,12 +560,16 @@ function AndroidFeedVideoInner({
         ) : null}
         {showLoader && !fullscreen ? (
           <View style={[s.center, { backgroundColor: "rgba(15,23,42,0.28)" }]} pointerEvents="none">
-            <FeedMediaLoader accessibilityLabel="Loading video" />
+            <FeedVideoBuffering />
           </View>
-        ) : !fullscreen ? (
+        ) : null}
+        {!fullscreen ? (
           <Pressable
             style={s.center}
             onPress={handleSurfacePress}
+            onLayout={onSpeedLayout}
+            onPressIn={onSpeedPressIn}
+            onPressOut={onSpeedPressOut}
             accessibilityRole="button"
             accessibilityLabel={playing ? "Pause video" : "Play video"}
           >
@@ -563,6 +600,8 @@ function AndroidFeedVideoInner({
             </Pressable>
           </View>
         ) : null}
+        {isActive && !fullscreen ? <FeedVideoProgress progress={progress} /> : null}
+        {holding && !fullscreen ? <FeedVideoSpeedBadge /> : null}
       </View>
 
       {fullscreen ? (

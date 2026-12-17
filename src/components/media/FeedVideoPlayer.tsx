@@ -31,12 +31,17 @@ import {
   isLocalFileUri
 } from "../../utils/feedVideoFileCache";
 import { stickySignedMediaUrl } from "../../utils/stickySignedUrlCache";
-import { FeedMediaLoader } from "./FeedMediaLoader";
+import { FeedVideoBuffering } from "./FeedMediaLoader";
+import { FEED_PROGRESS_INTERVAL_MS, FeedVideoProgress, useFeedVideoProgress } from "./FeedVideoProgress";
+import { FeedVideoSpeedBadge, useFeedVideoHoldSpeed } from "./FeedVideoHoldSpeed";
+import { useMediaTap, type MediaDoubleTap } from "./useMediaTap";
+import type { GestureResponderEvent } from "react-native";
 import { AndroidFeedVideo } from "./AndroidFeedVideo";
 
 type FeedVideoPlayerProps = {
   uri: string;
   thumbnailUrl?: string | null;
+  contentFit?: "contain" | "cover";
   height?: number;
   /** When true, this is the single autoplay candidate in the viewport. */
   isActive?: boolean;
@@ -54,7 +59,7 @@ type FeedVideoPlayerProps = {
   /** Invoked when the inactive poster play control is pressed. */
   onRequestPlay?: () => void;
   /** Double-tap like from the video surface (VideoView steals parent presses). */
-  onDoubleTapLike?: () => void;
+  onDoubleTapLike?: MediaDoubleTap;
 };
 
 export type FeedVideoPlayerHandle = {
@@ -63,7 +68,10 @@ export type FeedVideoPlayerHandle = {
 
 type ActivePlayerProps = {
   uri: string;
+  remoteUri: string;
+  resumeAt?: number;
   thumbnailUrl?: string | null;
+  contentFit?: "contain" | "cover";
   height: number;
   isActive: boolean;
   isPreload: boolean;
@@ -71,7 +79,7 @@ type ActivePlayerProps = {
   style?: object;
   colors: { surfaceElevated: string };
   onTogglePlayRef?: React.MutableRefObject<(() => void) | null>;
-  onDoubleTapLike?: () => void;
+  onDoubleTapLike?: MediaDoubleTap;
 };
 
 /**
@@ -79,20 +87,25 @@ type ActivePlayerProps = {
  */
 function VideoPosterShell({
   thumbnailUrl,
+  contentFit = "contain",
   height,
   style,
   colors,
   onPressPlay,
+  onDoubleTapLike,
   showPlayIcon = true
 }: {
   thumbnailUrl?: string | null;
+  contentFit?: "contain" | "cover";
   height: number;
   style?: object;
   colors: { surfaceElevated: string };
   onPressPlay?: () => void;
+  onDoubleTapLike?: MediaDoubleTap;
   /** Decorative play glyph when not interactive (e.g. off-screen poster). */
   showPlayIcon?: boolean;
 }) {
+  const { onTap } = useMediaTap(onPressPlay, onDoubleTapLike);
   const s = useMemo(
     () =>
       StyleSheet.create({
@@ -118,20 +131,20 @@ function VideoPosterShell({
         <Image
           source={{ uri: thumbnailUrl }}
           style={s.poster}
-          contentFit="cover"
+          contentFit={contentFit}
           cachePolicy="memory-disk"
           recyclingKey={thumbnailUrl ? thumbnailUrl.split("?")[0] : undefined}
           transition={0}
         />
       ) : null}
-      {onPressPlay ? (
+      {onPressPlay || onDoubleTapLike ? (
         <Pressable
           style={s.center}
-          onPress={onPressPlay}
+          onPress={onTap}
           accessibilityRole="button"
           accessibilityLabel="Play video"
         >
-          <View style={feedVideoControlStyles.play}>
+          <View style={feedVideoControlStyles.play} pointerEvents="none">
             <Ionicons name="play" size={23} color="#15251F" style={feedVideoControlStyles.playIcon} />
           </View>
         </Pressable>
@@ -152,7 +165,10 @@ function VideoPosterShell({
  */
 function ActiveFeedVideoPlayer({
   uri,
+  remoteUri,
+  resumeAt = 0,
   thumbnailUrl,
+  contentFit = "contain",
   height,
   isActive,
   isPreload,
@@ -162,13 +178,13 @@ function ActiveFeedVideoPlayer({
   onTogglePlayRef,
   onDoubleTapLike
 }: ActivePlayerProps) {
+  const { progress, updateProgress, resetProgress } = useFeedVideoProgress();
   const playbackAllowed = usePlaybackAllowed();
   const { muted, toggleMute, setMuted } = useFeedAudioControls();
   const insets = useSafeAreaInsets();
   const [windowSize, setWindowSize] = useState(() => Dimensions.get("window"));
   const { width: screenWidth, height: screenHeight } = windowSize;
   const alreadyWarmed = isVideoUriWarmed(uri) || isVideoFileCached(uri) || uri.startsWith("file:");
-  const scrollBackMountRef = useRef(alreadyWarmed);
   const videoViewRef = useRef<VideoView | null>(null);
   const [ready, setReady] = useState(alreadyWarmed);
   const [loading, setLoading] = useState(!alreadyWarmed);
@@ -193,8 +209,12 @@ function ActiveFeedVideoPlayer({
   const userPausedRef = useRef(false);
   const aliveRef = useRef(true);
   const stallRetryRef = useRef(0);
-  const lastTapTime = useRef(0);
-  const singleTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recoveringRef = useRef(false);
+  const recoveryIdRef = useRef(0);
+  const failedRef = useRef(false);
+  const replacedSourceRef = useRef(false);
+  const pendingSeekRef = useRef(resumeAt);
+  const lastProgressAt = useRef(Date.now());
   const posterOpacity = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -237,8 +257,16 @@ function ActiveFeedVideoPlayer({
    * Re-assert playback whenever the player reports it can actually start.
    */
   const ensurePlaying = useCallback(() => {
-    if (!aliveRef.current || !shouldPlayRef.current || userPausedRef.current) return;
+    if (!aliveRef.current || !shouldPlayRef.current || userPausedRef.current || failedRef.current) return;
     try {
+      if (player.status !== "readyToPlay") return;
+      if (pendingSeekRef.current > 0) {
+        const duration = player.duration;
+        player.currentTime = duration > 0
+          ? Math.min(pendingSeekRef.current, Math.max(0, duration - 0.1))
+          : pendingSeekRef.current;
+        pendingSeekRef.current = 0;
+      }
       if (player.playing) return;
       pauseOtherFeedVideos(player);
       player.play();
@@ -247,13 +275,61 @@ function ActiveFeedVideoPlayer({
     }
   }, [player]);
 
-  // Loader for cold first paint, and for iOS remount recovery. Warm scroll-back
-  // still skips it until a stall retry actually starts.
-  const showLoader =
-    !hasPaintedFrameRef.current &&
-    (loading || !ready || recovering) &&
-    (!alreadyWarmed || recovering) &&
-    !(uri.startsWith("file:") || uri.startsWith("/"));
+  const showLoader = shouldPlay && !errored &&
+    (recovering || (loading && (hasPaintedFrameRef.current || !alreadyWarmed)) || !ready);
+  const setPlaybackRate = useCallback((rate: number) => {
+    try {
+      player.playbackRate = rate;
+    } catch {
+      /* player released */
+    }
+  }, [player]);
+  const { holding, onLayout: onSpeedLayout, onPressIn: onSpeedPressIn, onPressOut: onSpeedPressOut, consumeHold } =
+    useFeedVideoHoldSpeed(shouldPlay && isActive && !fullscreen && playing && !showLoader && !errored, setPlaybackRate);
+
+  const giveUp = useCallback(() => {
+    recoveryIdRef.current += 1;
+    failedRef.current = true;
+    recoveringRef.current = false;
+    try { player.pause(); } catch { /* released */ }
+    setPlaying(false);
+    setLoading(false);
+    setReady(true);
+    setErrored(true);
+    setRecovering(false);
+  }, [player]);
+
+  const recoverPlayback = useCallback((manual = false) => {
+    if (!aliveRef.current || !shouldPlayRef.current || userPausedRef.current) return;
+    if (recoveringRef.current) return;
+    if (manual) stallRetryRef.current = 0;
+    if (stallRetryRef.current >= 1) {
+      giveUp();
+      return;
+    }
+
+    stallRetryRef.current += 1;
+    failedRef.current = false;
+    recoveringRef.current = true;
+    const recoveryId = ++recoveryIdRef.current;
+    lastProgressAt.current = Date.now();
+    pendingSeekRef.current = Math.max(pendingSeekRef.current, player.currentTime || 0);
+    if (isLocalFileUri(uri) && !replacedSourceRef.current) void invalidateCachedVideoUri(remoteUri);
+    replacedSourceRef.current = true;
+    posterOpacity.stopAnimation();
+    posterOpacity.setValue(1);
+    hasPaintedFrameRef.current = false;
+    setPosterMounted(true);
+    setErrored(false);
+    setPlaying(false);
+    setRecovering(true);
+    setLoading(true);
+
+    void player.replaceAsync(buildFeedVideoSource(stickySignedMediaUrl(remoteUri) ?? remoteUri, { useCaching: false }))
+      .then(() => { if (aliveRef.current && recoveryIdRef.current === recoveryId) ensurePlaying(); })
+      .catch(() => { if (aliveRef.current && recoveryIdRef.current === recoveryId) giveUp(); })
+      .finally(() => { if (recoveryIdRef.current === recoveryId) recoveringRef.current = false; });
+  }, [ensurePlaying, giveUp, player, posterOpacity, remoteUri, uri]);
 
   const hidePosterSmoothly = useCallback(() => {
     setReady(true);
@@ -289,39 +365,41 @@ function ActiveFeedVideoPlayer({
     const warmed =
       isVideoUriWarmed(uri) || isVideoFileCached(uri) || uri.startsWith("file:");
     hasPaintedFrameRef.current = false;
+    resetProgress();
     stallRetryRef.current = 0;
+    recoveryIdRef.current += 1;
+    recoveringRef.current = false;
+    failedRef.current = false;
+    replacedSourceRef.current = false;
+    pendingSeekRef.current = resumeAt;
     setReady(warmed);
     setLoading(!warmed);
     setErrored(false);
     setRecovering(false);
     setPosterMounted(true);
     posterOpacity.setValue(1);
-  }, [uri, posterOpacity]);
+  }, [uri, posterOpacity, resumeAt, resetProgress]);
+
+  useEffect(() => {
+    player.timeUpdateEventInterval = isActive && !fullscreen ? FEED_PROGRESS_INTERVAL_MS / 1000 : 0;
+    if (!isActive || fullscreen) return;
+    const subscription = player.addListener("timeUpdate", ({ currentTime }) => {
+      if (pendingSeekRef.current === 0 && !recoveringRef.current && player.playing) {
+        updateProgress(currentTime, player.duration);
+      }
+    });
+    return () => subscription.remove();
+  }, [fullscreen, isActive, player, updateProgress]);
 
   useEffect(() => {
     const statusSub = player.addListener("statusChange", (payload) => {
       const status = payload?.status;
       if (status === "readyToPlay") {
-        hidePosterSmoothly();
         ensurePlaying();
       } else if (status === "loading") {
-        if (!hasPaintedFrameRef.current && !isVideoUriWarmed(uri)) setLoading(true);
-      } else if (status === "error") {
-        if (stallRetryRef.current < 1) {
-          stallRetryRef.current += 1;
-          void player.replaceAsync(buildFeedVideoSource(uri, { useCaching: false })).then(() => {
-            ensurePlaying();
-          }).catch(() => {
-            if (!aliveRef.current) return;
-            setLoading(false);
-            setReady(true);
-            setErrored(true);
-          });
-          return;
-        }
-        setLoading(false);
-        setReady(true);
-        setErrored(true);
+        if (!isVideoUriWarmed(uri)) setLoading(true);
+      } else if (status === "error" && !failedRef.current) {
+        if (!recoveringRef.current) recoverPlayback();
       }
     });
     const mutedSub = player.addListener("mutedChange", ({ muted: next }) => {
@@ -334,7 +412,6 @@ function ActiveFeedVideoPlayer({
     // The source can already be ready before these listeners attach.
     try {
       if (player.status === "readyToPlay") {
-        hidePosterSmoothly();
         ensurePlaying();
       }
     } catch {
@@ -345,7 +422,7 @@ function ActiveFeedVideoPlayer({
       mutedSub.remove();
       playingSub.remove();
     };
-  }, [player, setMuted, uri, hidePosterSmoothly, ensurePlaying]);
+  }, [player, setMuted, uri, hidePosterSmoothly, ensurePlaying, recoverPlayback]);
 
   useEffect(() => {
     return registerFeedVideoPlayer(player, () => {
@@ -377,46 +454,35 @@ function ActiveFeedVideoPlayer({
     }
   }, [shouldPlay, player, ensurePlaying]);
 
-  // Some sources never leave "loading" (corrupt cache, stalled Range, iOS
-  // HEVC remount). Retry quickly — 8s felt like a dead clip on scroll-back.
+  // Loading status alone misses stalls after the first decoded frame.
   useEffect(() => {
     if (!shouldPlay) return;
-    let cancelled = false;
-    const giveUp = () => {
-      if (cancelled || hasPaintedFrameRef.current) return;
-      setLoading(false);
-      setReady(true);
-      setErrored(true);
-      setRecovering(false);
-    };
-    const retryUncached = () => {
-      if (cancelled || hasPaintedFrameRef.current || userPausedRef.current) return;
-      if (stallRetryRef.current >= 2) {
-        giveUp();
+    let lastPosition = -1;
+    lastProgressAt.current = Date.now();
+    const timer = setInterval(() => {
+      if (userPausedRef.current || failedRef.current) {
+        lastProgressAt.current = Date.now();
         return;
       }
-      stallRetryRef.current += 1;
-      setRecovering(true);
-      setLoading(true);
-      setErrored(false);
-      void player
-        .replaceAsync(buildFeedVideoSource(uri, { useCaching: false }))
-        .then(() => {
-          if (!cancelled) ensurePlaying();
-        })
-        .catch(giveUp);
-    };
-    const retryMs =
-      scrollBackMountRef.current && Platform.OS === "ios" ? 650 : Platform.OS === "ios" ? 2500 : 4000;
-    const failMs = Platform.OS === "ios" ? 8000 : 16000;
-    const tRetry = setTimeout(retryUncached, retryMs);
-    const tFail = setTimeout(giveUp, failMs);
-    return () => {
-      cancelled = true;
-      clearTimeout(tRetry);
-      clearTimeout(tFail);
-    };
-  }, [shouldPlay, player, uri, ensurePlaying]);
+      let position: number;
+      try { position = player.currentTime; } catch { return; }
+      if (!recoveringRef.current && Math.abs(position - lastPosition) > 0.05) {
+        lastPosition = position;
+        lastProgressAt.current = Date.now();
+        if (player.playing && pendingSeekRef.current === 0) {
+          setLoading(false);
+          setRecovering(false);
+        }
+        return;
+      }
+      const stalledFor = Date.now() - lastProgressAt.current;
+      if (stalledFor > 1500) setLoading(true);
+      if (stalledFor < 6000) return;
+      if (recoveringRef.current) giveUp();
+      else recoverPlayback();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [shouldPlay, player, recoverPlayback, giveUp]);
 
   useEffect(() => {
     return () => {
@@ -447,21 +513,7 @@ function ActiveFeedVideoPlayer({
         }
       })();
       if (errored || status === "error" || status === "loading" || status === "idle") {
-        setErrored(false);
-        setRecovering(true);
-        setLoading(true);
-        stallRetryRef.current = 0;
-        void player
-          .replaceAsync(buildFeedVideoSource(uri, { useCaching: false }))
-          .then(() => {
-            pauseOtherFeedVideos(player);
-            ensurePlaying();
-          })
-          .catch(() => {
-            setLoading(false);
-            setReady(true);
-            setErrored(true);
-          });
+        recoverPlayback(true);
         return;
       }
       pauseOtherFeedVideos(player);
@@ -478,8 +530,7 @@ function ActiveFeedVideoPlayer({
     fullscreen,
     hidePosterSmoothly,
     errored,
-    uri,
-    ensurePlaying
+    recoverPlayback
   ]);
 
   useEffect(() => {
@@ -492,31 +543,14 @@ function ActiveFeedVideoPlayer({
     };
   }, [onTogglePlayRef, togglePlay]);
 
-  useEffect(
-    () => () => {
-      if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
-    },
-    []
-  );
-
-  const handleSurfacePress = useCallback(() => {
-    const now = Date.now();
-    if (onDoubleTapLike && now - lastTapTime.current < 280) {
-      if (singleTapTimer.current) {
-        clearTimeout(singleTapTimer.current);
-        singleTapTimer.current = null;
-      }
-      lastTapTime.current = 0;
-      onDoubleTapLike();
+  const { onTap: onMediaTap, cancelTap } = useMediaTap(togglePlay, onDoubleTapLike);
+  const handleSurfacePress = useCallback((event: GestureResponderEvent) => {
+    if (consumeHold()) {
+      cancelTap();
       return;
     }
-    lastTapTime.current = now;
-    if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
-    singleTapTimer.current = setTimeout(() => {
-      singleTapTimer.current = null;
-      togglePlay();
-    }, 280);
-  }, [onDoubleTapLike, togglePlay]);
+    onMediaTap(event);
+  }, [cancelTap, consumeHold, onMediaTap]);
 
   const openFullscreen = useCallback(() => {
     if (!playbackAllowed) return;
@@ -615,6 +649,7 @@ function ActiveFeedVideoPlayer({
     return (
       <VideoPosterShell
         thumbnailUrl={thumbnailUrl}
+        contentFit={contentFit}
         height={height}
         style={style}
         colors={colors}
@@ -639,7 +674,7 @@ function ActiveFeedVideoPlayer({
             ref={videoViewRef}
             style={s.video}
             player={player}
-            contentFit="cover"
+            contentFit={contentFit}
             nativeControls={false}
             fullscreenOptions={{ enable: Platform.OS === "android" }}
             // SurfaceView + overflow/overlays often paints black in Android feeds.
@@ -665,7 +700,7 @@ function ActiveFeedVideoPlayer({
             <Image
               source={{ uri: thumbnailUrl }}
               style={s.poster}
-              contentFit="cover"
+              contentFit={contentFit}
               cachePolicy="memory-disk"
               recyclingKey={thumbnailUrl.split("?")[0]}
               transition={0}
@@ -677,18 +712,22 @@ function ActiveFeedVideoPlayer({
             style={[s.center, { backgroundColor: "rgba(15,23,42,0.28)" }]}
             pointerEvents="none"
           >
-            <FeedMediaLoader accessibilityLabel="Loading video" />
+            <FeedVideoBuffering />
           </View>
-        ) : !fullscreen ? (
+        ) : null}
+        {!fullscreen ? (
           <Pressable
             style={s.center}
             onPress={handleSurfacePress}
+            onLayout={onSpeedLayout}
+            onPressIn={onSpeedPressIn}
+            onPressOut={onSpeedPressOut}
             accessibilityRole="button"
-            accessibilityLabel={playing ? "Pause video" : "Play video"}
+            accessibilityLabel={errored ? "Retry video" : playing ? "Pause video" : "Play video"}
           >
             {showPausedGlyph ? (
               <View style={feedVideoControlStyles.play} pointerEvents="none">
-                <Ionicons name="play" size={23} color="#15251F" style={feedVideoControlStyles.playIcon} />
+                <Ionicons name={errored ? "refresh" : "play"} size={23} color="#15251F" style={errored ? undefined : feedVideoControlStyles.playIcon} />
               </View>
             ) : null}
           </Pressable>
@@ -713,6 +752,8 @@ function ActiveFeedVideoPlayer({
             </Pressable>
           </View>
         ) : null}
+        {isActive && !fullscreen ? <FeedVideoProgress progress={progress} /> : null}
+        {holding && !fullscreen ? <FeedVideoSpeedBadge /> : null}
       </View>
 
       {fullscreen ? (
@@ -793,6 +834,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
     {
       uri,
       thumbnailUrl,
+      contentFit = "contain",
       height = 320,
       isActive = false,
       isPreload = false,
@@ -805,9 +847,9 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
   ) {
     const { colors } = useTheme();
     const togglePlayRef = useRef<(() => void) | null>(null);
-    const [webViewFailedUri, setWebViewFailedUri] = useState<string | null>(null);
+    const [webViewFailure, setWebViewFailure] = useState<{ key: string; resumeAt: number } | null>(null);
     const videoKey = stableBootKey(uri);
-    const useAndroidNativeFallback = Platform.OS === "android" && webViewFailedUri === videoKey;
+    const useAndroidNativeFallback = Platform.OS === "android" && webViewFailure?.key === videoKey;
     /** True while a native player is mounted — never swap remote→file mid-play. */
     const nativeMountedRef = useRef(false);
     // Prefer path-keyed file:// when already on disk; else sticky remote for first play.
@@ -833,9 +875,9 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
       };
     }, [uri]);
 
-    // Download once while this tile is in the active / retain / preload window.
+    // Preload upcoming tiles without adding a second download for active playback.
     useEffect(() => {
-      if (!isActive && !isRetain && !isPreload) return;
+      if (isActive || !isPreload) return;
       let cancelled = false;
       const remote = stickySignedMediaUrl(uri) ?? uri;
       void resolveCachedVideoUri(remote).then((resolved) => {
@@ -847,7 +889,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
       return () => {
         cancelled = true;
       };
-    }, [uri, isActive, isRetain, isPreload]);
+    }, [uri, isActive, isPreload]);
 
     useEffect(() => {
       if (!ref) return;
@@ -898,11 +940,13 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
       return (
         <VideoPosterShell
           thumbnailUrl={thumbnailUrl}
+          contentFit={contentFit}
           height={height}
           style={style}
           colors={colors}
           showPlayIcon={!isPreload}
           onPressPlay={isPreload ? undefined : onRequestPlay}
+          onDoubleTapLike={isPreload ? undefined : onDoubleTapLike}
         />
       );
     }
@@ -915,6 +959,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
           uri={bootUri}
           remoteUri={remote}
           thumbnailUrl={thumbnailUrl}
+          contentFit={contentFit}
           height={height}
           isActive={isActive}
           isPreload={false}
@@ -922,7 +967,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
           style={style}
           onTogglePlayRef={togglePlayRef}
           onDoubleTapLike={onDoubleTapLike}
-          onPlaybackError={() => setWebViewFailedUri(videoKey)}
+          onPlaybackError={(resumeAt) => setWebViewFailure({ key: videoKey, resumeAt })}
           onLocalCacheFailed={() => {
             void invalidateCachedVideoUri(remote);
             setBootUri(remote);
@@ -935,7 +980,10 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
       <ActiveFeedVideoPlayer
         key={stableBootKey(uri)}
         uri={useAndroidNativeFallback ? (stickySignedMediaUrl(uri) ?? uri) : bootUri}
+        remoteUri={uri}
+        resumeAt={useAndroidNativeFallback ? webViewFailure.resumeAt : 0}
         thumbnailUrl={thumbnailUrl}
+        contentFit={contentFit}
         height={height}
         isActive={isActive}
         isPreload={false}

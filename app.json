@@ -10,6 +10,7 @@
       "./plugins/withGoogleModularHeaders",
       "./plugins/withOptionalPortraitFeature",
       "./plugins/withTransparentPopupNavigation",
+      "./plugins/withPatchedGradleWrapper",
       [
         "expo-notifications",
         {

@@ -75,18 +75,20 @@ export async function getNotifications(
   limit = 25,
   category: NotificationCategory = "ALL"
 ) {
-  const { data } = await api.get<{
-    ok: boolean;
-    items: NotificationItem[];
-    total: number;
-    counts: UnreadCounts;
-  }>("/notifications", { params: { page, limit, category } });
-  if (!data?.ok) throw new Error("Failed to load notifications");
-  return {
-    items: data.items ?? [],
-    total: data.total ?? 0,
-    counts: data.counts
-  };
+  return cachedGet(`notifications:list:${page}:${limit}:${category}`, async () => {
+    const { data } = await api.get<{
+      ok: boolean;
+      items: NotificationItem[];
+      total: number;
+      counts: UnreadCounts;
+    }>("/notifications", { params: { page, limit, category } });
+    if (!data?.ok) throw new Error("Failed to load notifications");
+    return {
+      items: data.items ?? [],
+      total: data.total ?? 0,
+      counts: data.counts
+    };
+  });
 }
 
 export async function markNotificationRead(id: number) {

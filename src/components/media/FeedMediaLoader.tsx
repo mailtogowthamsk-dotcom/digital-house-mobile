@@ -4,7 +4,32 @@
  */
 
 import React, { useEffect, useRef } from "react";
-import { View, Animated, Easing } from "react-native";
+import { ActivityIndicator, View, Animated, Easing } from "react-native";
+import Reanimated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+
+const bufferingIn = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
+const bufferingOut = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
+
+export function FeedVideoBuffering() {
+  return (
+    <Reanimated.View
+      entering={bufferingIn}
+      exiting={bufferingOut}
+      accessible
+      accessibilityLabel="Buffering video"
+      style={{
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "rgba(15,23,42,0.50)"
+      }}
+    >
+      <ActivityIndicator size="small" color="#FFFFFF" />
+    </Reanimated.View>
+  );
+}
 
 type Props = {
   size?: number;

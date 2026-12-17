@@ -1,15 +1,18 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { Animated, Platform, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
 import { useReducedMotion } from "react-native-reanimated";
 import type { PostAttachment } from "../../api/posts.api";
 import { PostMedia } from "./PostMedia";
 import { useTheme } from "../../theme/ThemeContext";
+import { useMediaTap, type MediaDoubleTap } from "../media/useMediaTap";
 
-export function PostAttachmentCarousel({ items, active, onRequestPlay }: {
+export function PostAttachmentCarousel({ items, active, onRequestPlay, onDoubleTapLike, onMediaLayout }: {
   items: PostAttachment[];
   active: boolean;
   onRequestPlay?: () => void;
+  onDoubleTapLike?: MediaDoubleTap;
+  onMediaLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const focused = useIsFocused();
   const reduceMotion = useReducedMotion();
@@ -22,6 +25,7 @@ export function PostAttachmentCarousel({ items, active, onRequestPlay }: {
   const selected = Math.max(0, Math.min(index, items.length - 1));
   const height = Math.round(Math.min(420, width));
   const hasVideo = items.some((item) => item.mediaType === "video");
+  const { onTap: onPhotoTap, cancelTap: cancelPhotoTap } = useMediaTap(undefined, onDoubleTapLike);
   const onScroll = useMemo(() => Animated.event(
     [{ nativeEvent: { contentOffset: { x: scrollX } } }],
     { useNativeDriver: true }
@@ -31,19 +35,21 @@ export function PostAttachmentCarousel({ items, active, onRequestPlay }: {
     setScrolling(false);
   }, [items.length, width]);
 
-  const onLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
-    const nextWidth = nativeEvent.layout.width;
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    onMediaLayout?.(event);
+    const nextWidth = event.nativeEvent.layout.width;
     if (nextWidth <= 0 || nextWidth === width) return;
     const x = selected * nextWidth;
     setInitialOffset({ x, y: 0 });
     scrollX.setValue(x);
     setScrolling(false);
     setWidth(nextWidth);
-  }, [scrollX, selected, width]);
+  }, [onMediaLayout, scrollX, selected, width]);
 
   const pauseForScroll = useCallback(() => {
+    cancelPhotoTap();
     if (hasVideo) setScrolling(true);
-  }, [hasVideo]);
+  }, [cancelPhotoTap, hasVideo]);
 
   const onScrollEndDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     // iOS skips momentum events when a drag ends already aligned with a page.
@@ -98,8 +104,12 @@ export function PostAttachmentCarousel({ items, active, onRequestPlay }: {
                       cornerRadius={0}
                       isActive={item.mediaType === "video" && active && focused && position === selected && !scrolling}
                       onRequestPlay={onRequestPlay}
+                      onDoubleTapLike={item.mediaType === "video" ? onDoubleTapLike : undefined}
                     />
                   </Animated.View>
+                  {item.mediaType === "image" && onDoubleTapLike ? (
+                    <Pressable style={StyleSheet.absoluteFill} onPress={onPhotoTap} accessible={false} />
+                  ) : null}
                 </View>
               );
             })}

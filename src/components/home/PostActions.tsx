@@ -5,6 +5,8 @@
 
 import React, { memo, useCallback, useRef } from "react";
 import { View, Text, StyleSheet, Pressable, Animated } from "react-native";
+import Reanimated, { type SharedValue } from "react-native-reanimated";
+import { useLikeButtonPulse } from "./PostLikeBurst";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../../theme/ThemeContext";
 import { typography } from "../../theme/typography";
@@ -14,6 +16,7 @@ const ICON_SIZE = 25;
 
 type Props = {
   likedByMe?: boolean;
+  likePulse?: SharedValue<number>;
   savedByMe?: boolean;
   likeCount?: number;
   commentCount?: number;
@@ -41,6 +44,7 @@ function bounce(anim: Animated.Value, peak = 1.22) {
 
 function PostActionsInner({
   likedByMe,
+  likePulse,
   savedByMe,
   likeCount = 0,
   commentCount = 0,
@@ -52,6 +56,7 @@ function PostActionsInner({
   compact = false
 }: Props) {
   const { colors, mode } = useTheme();
+  const likePulseStyle = useLikeButtonPulse(likePulse);
   const likeScale = useRef(new Animated.Value(1)).current;
   const saveScale = useRef(new Animated.Value(1)).current;
   const shareScale = useRef(new Animated.Value(1)).current;
@@ -86,11 +91,13 @@ function PostActionsInner({
           accessibilityLabel={likedByMe ? "Unlike" : "Like"}
         >
           <Animated.View style={{ transform: [{ scale: likeScale }] }}>
-            <Ionicons
-              name={likedByMe ? "heart" : "heart-outline"}
-              size={iconSize}
-              color={likedByMe ? HEART_COLOR : idle}
-            />
+            <Reanimated.View style={likePulseStyle}>
+              <Ionicons
+                name={likedByMe ? "heart" : "heart-outline"}
+                size={iconSize}
+                color={likedByMe ? HEART_COLOR : idle}
+              />
+            </Reanimated.View>
           </Animated.View>
         </Pressable>
         {likeCount > 0 ? (

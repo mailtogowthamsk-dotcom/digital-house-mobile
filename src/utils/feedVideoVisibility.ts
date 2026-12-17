@@ -92,18 +92,14 @@ export function pickActiveAndPreloadVideoIds(
   return pickActiveAndPreloadPostIds(viewableItems, feedItems);
 }
 
-/** Kick path-keyed downloads for the current media window (active + next video). */
+/** Preload the next video while the active player streams its own source. */
 export function prefetchFeedVideosInWindow(
   window: FeedMediaWindow,
   feedItems: PostCardData[]
 ): void {
   if (!feedItems.length) return;
-  const ids = [window.activeId, window.preloadId];
-  for (const id of ids) {
-    if (!id) continue;
-    const item = feedItems.find((p) => p.id === id);
-    if (!item || !isFeedVideoItem(item)) continue;
-    const url = item.mediaAttachments?.find((attachment) => attachment.mediaType === "video")?.url ?? item.imageUri;
-    if (url) prefetchFeedVideoToDisk(url);
-  }
+  const item = feedItems.find((post) => post.id === window.preloadId);
+  if (!item || !isFeedVideoItem(item)) return;
+  const url = item.mediaAttachments?.find((attachment) => attachment.mediaType === "video")?.url ?? item.imageUri;
+  if (url) prefetchFeedVideoToDisk(url);
 }

@@ -18,6 +18,7 @@ import { FeedMediaLoader } from "../media/FeedMediaLoader";
 import {
   DEFAULT_FEED_ASPECT_RATIO,
   getCachedAspectRatio,
+  prefetchAspectRatio,
   setCachedAspectRatio,
   stableMediaCacheKey,
   aspectRatioChangedMeaningfully
@@ -61,7 +62,7 @@ type PostMediaProps = {
   fullWidthImage?: boolean;
   cornerRadius?: number;
   onRequestPlay?: () => void;
-  onDoubleTapLike?: () => void;
+  onDoubleTapLike?: (x: number, y: number) => void;
 };
 
 function resolveKind(
@@ -124,6 +125,21 @@ const PostMediaInner = React.forwardRef<FeedVideoPlayerHandle, PostMediaProps>(
     const imageUri = candidates[candidateIndex] ?? null;
     const videoUri = kind === "video" && raw ? getImageUrl(raw) : null;
     const thumbUri = thumbnailUrl ? getImageUrl(thumbnailUrl) : null;
+    const videoPosterKey = stableMediaCacheKey(thumbUri);
+    const [videoPosterRatio, setVideoPosterRatio] = useState<{ key: string; ratio: number } | null>(null);
+    const [measuredVideoWidth, setMeasuredVideoWidth] = useState(0);
+    const measureVideoWidth = useCallback((event: LayoutChangeEvent) => {
+      setMeasuredVideoWidth(event.nativeEvent.layout.width);
+    }, []);
+
+    useEffect(() => {
+      if (kind !== "video" || !feedMode || !thumbUri || getCachedAspectRatio(thumbUri) != null) return;
+      let active = true;
+      void prefetchAspectRatio(thumbUri).then((ratio) => {
+        if (active) setVideoPosterRatio({ key: videoPosterKey, ratio });
+      });
+      return () => { active = false; };
+    }, [feedMode, kind, thumbUri, videoPosterKey]);
 
     const [aspectRatio, setAspectRatio] = useState<number | null>(() =>
       imageUri ? getCachedAspectRatio(imageUri) : null
@@ -203,7 +219,13 @@ const PostMediaInner = React.forwardRef<FeedVideoPlayerHandle, PostMediaProps>(
     }, [aspectRatio, heightProp, imageWidth, maxImageHeight]);
 
     const youtubeHeight = feedMode ? videoFrameHeight : heightProp ?? 220;
-    const videoHeight = feedMode ? videoFrameHeight : heightProp ?? videoFrameHeight;
+    const feedVideoRatio = videoPosterRatio?.key === videoPosterKey
+      ? videoPosterRatio.ratio
+      : getCachedAspectRatio(thumbUri) ?? 1.25;
+    const fittedFeedHeight = Math.round(
+      (measuredVideoWidth || videoContentWidth) * Math.min(1.6, Math.max(0.5, feedVideoRatio))
+    );
+    const videoHeight = feedMode ? fittedFeedHeight : heightProp ?? videoFrameHeight;
 
     const s = useMemo(
       () =>
@@ -288,12 +310,14 @@ const PostMediaInner = React.forwardRef<FeedVideoPlayerHandle, PostMediaProps>(
 
     if (kind === "video" && videoUri) {
       return (
-        <View style={[s.wrapOuter, s.videoWrap, { height: videoHeight }, style]}>
+        <View style={[s.wrapOuter, s.videoWrap, { height: videoHeight }, style]}
+          onLayout={feedMode ? measureVideoWidth : undefined}>
           <FeedVideoPlayer
             ref={ref}
             uri={videoUri}
             thumbnailUrl={thumbUri}
             height={videoHeight}
+            contentFit={feedMode ? "cover" : "contain"}
             isActive={isActive}
             isPreload={isPreload && !isActive}
             isRetain={isRetain && !isActive && !isPreload}
