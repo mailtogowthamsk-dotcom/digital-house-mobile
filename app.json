@@ -9,6 +9,7 @@
       "react-native-compressor",
       "./plugins/withGoogleModularHeaders",
       "./plugins/withOptionalPortraitFeature",
+      "./plugins/withTransparentPopupNavigation",
       [
         "expo-notifications",
         {
@@ -55,6 +56,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
+      "associatedDomains": ["applinks:konguvettuvagounder.com"],
       "supportsTablet": true,
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Digital House needs access to your photos so you can choose images and videos for posts.",
@@ -71,6 +73,16 @@
       "translucent": true
     },
     "android": {
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            { "scheme": "https", "host": "konguvettuvagounder.com", "pathPrefix": "/p/" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "backgroundColor": "#F5F6F8",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {

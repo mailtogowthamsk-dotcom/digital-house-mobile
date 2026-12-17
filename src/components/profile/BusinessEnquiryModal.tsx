@@ -1,6 +1,6 @@
+import { AnimatedPopup, PopupAction, PopupSurfacePressable, useAnimatedPopup } from "../ui/AnimatedPopup";
 import React, { useCallback, useMemo, useState } from "react";
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -52,6 +52,8 @@ export function BusinessEnquiryModal({
   onSent
 }: Props) {
   const { colors } = useTheme();
+  const popup = useAnimatedPopup(visible);
+  const { dismiss } = popup;
   const { keyboardHeight, keyboardOpen } = useModalKeyboardPad();
   const [enquiryType, setEnquiryType] = useState<BusinessEnquiryType | null>(null);
   const [message, setMessage] = useState("");
@@ -68,9 +70,11 @@ export function BusinessEnquiryModal({
 
   const handleClose = useCallback(() => {
     if (sending) return;
-    reset();
-    onClose();
-  }, [onClose, reset, sending]);
+    dismiss(() => {
+      reset();
+      onClose();
+    });
+  }, [dismiss, onClose, reset, sending]);
 
   const canSubmit =
     !!enquiryType && message.trim().length >= MESSAGE_MIN && message.trim().length <= MESSAGE_MAX && !sending;
@@ -100,20 +104,22 @@ export function BusinessEnquiryModal({
         message: trimmed,
         clientId
       });
-      reset();
-      onClose();
-      appAlert("Business enquiry sent", "Your enquiry was delivered to the business owner.", [
-        {
-          text: "Open chat",
-          onPress: () =>
-            onSent({
-              otherUserId: result.otherUserId,
-              ownerName: ownerName?.trim() || businessName,
-              profileImage: null
-            })
-        },
-        { text: "OK", style: "cancel" }
-      ]);
+      dismiss(() => {
+        reset();
+        onClose();
+        appAlert("Business enquiry sent", "Your enquiry was delivered to the business owner.", [
+          {
+            text: "Open chat",
+            onPress: () =>
+              onSent({
+                otherUserId: result.otherUserId,
+                ownerName: ownerName?.trim() || businessName,
+                profileImage: null
+              })
+          },
+          { text: "OK", style: "cancel" }
+        ]);
+      });
     } catch (e: unknown) {
       appAlert("Error", getAuthErrorMessage(e));
     } finally {
@@ -122,6 +128,7 @@ export function BusinessEnquiryModal({
   }, [
     businessName,
     businessOwnerId,
+    dismiss,
     enquiryType,
     message,
     onClose,
@@ -136,7 +143,6 @@ export function BusinessEnquiryModal({
       StyleSheet.create({
         backdrop: {
           flex: 1,
-          backgroundColor: "rgba(15,23,42,0.45)",
           justifyContent: "flex-end"
         },
         sheet: {
@@ -247,16 +253,16 @@ export function BusinessEnquiryModal({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
+    <AnimatedPopup popup={popup} visible={visible} onRequestClose={handleClose}>
       <Pressable style={s.backdrop} onPress={handleClose} accessibilityLabel="Dismiss">
-        <Pressable style={s.sheet} onPress={(e) => e.stopPropagation()}>
+        <PopupSurfacePressable style={[s.sheet, popup.surfaceStyle]} onPress={(e) => e.stopPropagation()}>
           <ModalKeyboardAvoiding>
             <View style={s.handle} />
             <View style={s.header}>
               <Text style={s.title}>Business Enquiry</Text>
-              <Pressable onPress={handleClose} hitSlop={12} disabled={sending} accessibilityRole="button">
+              <PopupAction onPress={handleClose} hitSlop={12} disabled={sending} accessibilityRole="button">
                 <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
+              </PopupAction>
             </View>
 
             <ScrollView
@@ -321,8 +327,8 @@ export function BusinessEnquiryModal({
               />
             </View>
           </ModalKeyboardAvoiding>
-        </Pressable>
+        </PopupSurfacePressable>
       </Pressable>
-    </Modal>
+    </AnimatedPopup>
   );
 }

@@ -1,3 +1,5 @@
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, useAnimatedPopup } from "../../components/ui/AnimatedPopup";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
@@ -8,7 +10,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   TextInput,
-  Modal,
   ScrollView
 } from "react-native";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
@@ -104,6 +105,8 @@ export function JobsHomeScreen() {
   const [salaryMinQ, setSalaryMinQ] = useState<number | null>(null);
   const [salaryMaxQ, setSalaryMaxQ] = useState<number | null>(null);
   const [filterModalOpen, setFilterModalOpen] = useState(false);
+  const filterPopup = useAnimatedPopup(filterModalOpen);
+  const closeFilter = () => filterPopup.dismiss(() => setFilterModalOpen(false));
   const [filterDraftStatus, setFilterDraftStatus] = useState<JobFilter>("open");
   const [filterDraftEmployment, setFilterDraftEmployment] = useState<string | null>(null);
   const [filterDraftWorkMode, setFilterDraftWorkMode] = useState<string | null>(null);
@@ -1122,17 +1125,16 @@ export function JobsHomeScreen() {
         />
       )}
 
-      <Modal
+      <AnimatedPopup
+        popup={filterPopup}
         visible={filterModalOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setFilterModalOpen(false)}
+        onRequestClose={closeFilter}
       >
         <ModalKeyboardAvoiding
-          style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" }}
+          style={{ flex: 1, justifyContent: "flex-end" }}
         >
-          <Pressable style={{ flex: 1 }} onPress={() => setFilterModalOpen(false)} />
-          <ScrollView style={s.modalSheet} keyboardShouldPersistTaps="handled">
+          <Pressable style={{ flex: 1 }} onPress={closeFilter} />
+          <Animated.ScrollView style={[s.modalSheet, filterPopup.surfaceStyle]} keyboardShouldPersistTaps="handled">
             <Text style={s.modalTitle}>Filter jobs</Text>
 
             <MasterDataSuggestInput
@@ -1256,7 +1258,7 @@ export function JobsHomeScreen() {
             </View>
 
             <View style={{ marginTop: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xl }}>
-              <PrimaryButton title="Apply filters" style={s.compactButton} onPress={applyFilterModal} />
+              <PrimaryButton title="Apply filters" style={s.compactButton} onPress={() => filterPopup.dismiss(applyFilterModal)} />
               <PrimaryButton
                 title="Clear filters" style={s.compactButton}
                 variant="secondary"
@@ -1272,9 +1274,9 @@ export function JobsHomeScreen() {
                 }}
               />
             </View>
-          </ScrollView>
+          </Animated.ScrollView>
         </ModalKeyboardAvoiding>
-      </Modal>
+      </AnimatedPopup>
     </View>
   );
 }

@@ -3,13 +3,18 @@
  * Tab ids / handlers unchanged.
  */
 
-import React, { memo, useCallback, useMemo } from "react";
+import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, Pressable, Platform } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useNotifications } from "../../context/NotificationContext";
 import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import Svg, { Ellipse } from "react-native-svg";
+import Animated, {
+  cancelAnimation, Easing, ReduceMotion, useAnimatedStyle,
+  useReducedMotion, useSharedValue, withSequence, withSpring, withTiming
+} from "react-native-reanimated";
+import { selectionAsync } from "expo-haptics";
 import { useTheme } from "../../theme/ThemeContext";
 import { fonts } from "../../theme/fonts";
 import { navShadow } from "../../theme/shadows";
@@ -37,19 +42,97 @@ const CREATE_SIZE = 32;
 const DOCK_H_PAD = 12;
 const TAB_HIGHLIGHT_WIDTH = 48;
 const TAB_HIGHLIGHT_HEIGHT = 30;
+const BAR_PADDING = 5;
+const TAB_TIMING = { duration: 210, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System };
+const ICON_SPRING = { damping: 20, stiffness: 270, mass: 0.65, overshootClamping: true, reduceMotion: ReduceMotion.System };
 
 type BottomTabBarProps = {
   activeTab: TabId;
   onTabPress: (tab: TabId) => void;
   bottomInset?: number;
+  hapticsEnabled?: boolean;
 };
+
+function TabIcon({ tab, active, activeColor, idleColor, reduced }: {
+  tab: TabItem;
+  active: boolean;
+  activeColor: string;
+  idleColor: string;
+  reduced: boolean;
+}) {
+  const selection = useSharedValue(active ? 1 : 0);
+  const scale = useSharedValue(1);
+  const previous = useRef(active);
+
+  useLayoutEffect(() => {
+    const newlySelected = active && !previous.current;
+    previous.current = active;
+    selection.value = reduced ? Number(active) : withTiming(Number(active), TAB_TIMING);
+    cancelAnimation(scale);
+    if (newlySelected && !reduced) {
+      scale.value = 1;
+      scale.value = withSequence(withSpring(1.12, ICON_SPRING), withSpring(1, ICON_SPRING));
+    } else {
+      scale.value = reduced ? 1 : withTiming(1, TAB_TIMING);
+    }
+  }, [active, reduced, scale, selection]);
+
+  const outline = useAnimatedStyle(() => ({ opacity: 1 - selection.value }));
+  const solid = useAnimatedStyle(() => ({ opacity: selection.value }));
+  const pulse = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+
+  return (
+    <Animated.View style={pulse} accessible={false} importantForAccessibility="no-hide-descendants">
+      <Animated.View style={outline}>
+        <Ionicons name={tab.icon} size={22} color={idleColor} />
+      </Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, solid]}>
+        <Ionicons name={tab.iconActive ?? tab.icon} size={22} color={activeColor} />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+function TabHighlight({ color }: { color: string }) {
+  return (
+    <Svg width={TAB_HIGHLIGHT_WIDTH} height={TAB_HIGHLIGHT_HEIGHT} pointerEvents="none" accessible={false}>
+      <Ellipse cx={TAB_HIGHLIGHT_WIDTH / 2} cy={TAB_HIGHLIGHT_HEIGHT / 2}
+        rx={TAB_HIGHLIGHT_WIDTH / 2} ry={TAB_HIGHLIGHT_HEIGHT / 2} fill={color} />
+    </Svg>
+  );
+}
 
 function BottomTabBarInner({
   activeTab,
   onTabPress,
-  bottomInset = 0
+  bottomInset = 0,
+  hapticsEnabled = true
 }: BottomTabBarProps) {
   const { colors, mode } = useTheme();
+  const reduced = useReducedMotion();
+  const [barWidth, setBarWidth] = useState(0);
+  const [iconTop, setIconTop] = useState<number | null>(null);
+  const indicatorX = useSharedValue(0);
+  const measuredWidth = useRef(0);
+  const activeIndex = TABS.findIndex((tab) => tab.id === activeTab);
+  const showIndicator = barWidth > BAR_PADDING * 2 && iconTop != null && activeIndex >= 0;
+  const highlightColor = mode === "dark" ? "rgba(34,197,94,0.16)" : "rgba(22,128,60,0.10)";
+
+  useLayoutEffect(() => {
+    if (!showIndicator) return;
+    const columnWidth = (barWidth - BAR_PADDING * 2) / TABS.length;
+    const x = BAR_PADDING + (activeIndex + 0.5) * columnWidth - TAB_HIGHLIGHT_WIDTH / 2;
+    indicatorX.value = reduced || measuredWidth.current !== barWidth ? x : withTiming(x, TAB_TIMING);
+    measuredWidth.current = barWidth;
+  }, [activeIndex, barWidth, indicatorX, reduced, showIndicator]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({ transform: [{ translateX: indicatorX.value }] }));
+  const pressTab = (tab: TabId) => {
+    onTabPress(tab);
+    if (tab !== "create" && tab !== activeTab && hapticsEnabled && !reduced && Platform.OS !== "web") {
+      void selectionAsync().catch(() => {});
+    }
+  };
   const { unreadMessages: messageCount, refreshUnreadMessages } = useNotifications();
   useFocusEffect(
     useCallback(() => {
@@ -95,7 +178,7 @@ function BottomTabBarInner({
           flex: 1,
           flexDirection: "row",
           alignItems: "center",
-          paddingHorizontal: 5
+          paddingHorizontal: BAR_PADDING
         },
         tab: {
           flex: 1,
@@ -176,7 +259,14 @@ function BottomTabBarInner({
           pointerEvents="none"
         />
         <View style={s.tint} pointerEvents="none" />
-        <View style={s.bar} accessibilityRole="tablist">
+        <View style={s.bar} accessibilityRole="tablist"
+          onLayout={({ nativeEvent }) => setBarWidth(nativeEvent.layout.width)}>
+          {showIndicator && (
+            <Animated.View pointerEvents="none" accessible={false}
+              style={[{ position: "absolute", left: 0, top: iconTop }, indicatorStyle]}>
+              <TabHighlight color={highlightColor} />
+            </Animated.View>
+          )}
           {tabsWithBadge.map((tab) => {
             const isActive = activeTab === tab.id;
             const isCreate = tab.id === "create";
@@ -186,7 +276,7 @@ function BottomTabBarInner({
                 <Pressable
                   key={tab.id}
                   style={({ pressed }) => [s.tab, pressed && s.pressed]}
-                  onPress={() => onTabPress("create")}
+                  onPress={() => pressTab("create")}
                   accessibilityRole="button"
                   accessibilityLabel="Create post"
                 >
@@ -204,28 +294,24 @@ function BottomTabBarInner({
               <Pressable
                 key={tab.id}
                 style={({ pressed }) => [s.tab, pressed && s.pressed]}
-                onPress={() => onTabPress(tab.id)}
+                onPress={() => pressTab(tab.id)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isActive }}
                 accessibilityLabel={tab.badge ? `${tab.label}, ${tab.badge} unread ${tab.badge === 1 ? "conversation" : "conversations"}` : tab.label}
               >
-                <View style={s.iconWrap}>
-                  {isActive && (
-                    <Svg width={TAB_HIGHLIGHT_WIDTH} height={TAB_HIGHLIGHT_HEIGHT}
-                      style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false}>
-                      <Ellipse
-                        cx={TAB_HIGHLIGHT_WIDTH / 2}
-                        cy={TAB_HIGHLIGHT_HEIGHT / 2}
-                        rx={TAB_HIGHLIGHT_WIDTH / 2}
-                        ry={TAB_HIGHLIGHT_HEIGHT / 2}
-                        fill={mode === "dark" ? "rgba(34,197,94,0.16)" : "rgba(22,128,60,0.10)"}
-                      />
-                    </Svg>
+                <View style={s.iconWrap}
+                  onLayout={tab.id === "home" ? ({ nativeEvent }) => setIconTop(nativeEvent.layout.y) : undefined}>
+                  {isActive && !showIndicator && (
+                    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                      <TabHighlight color={highlightColor} />
+                    </View>
                   )}
-                  <Ionicons
-                    name={isActive ? tab.iconActive ?? tab.icon : tab.icon}
-                    size={22}
-                    color={isActive ? colors.primary : colors.textSecondary}
+                  <TabIcon
+                    tab={tab}
+                    active={isActive}
+                    activeColor={colors.primary}
+                    idleColor={colors.textSecondary}
+                    reduced={reduced}
                   />
                   {tab.badge != null && tab.badge > 0 ? (
                     <View style={s.badge}>

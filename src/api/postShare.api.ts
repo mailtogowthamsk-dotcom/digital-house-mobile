@@ -1,6 +1,22 @@
 import { api } from "./client";
 import type { PostDetailResponse } from "./posts.api";
 
+export async function getPostSharePreference(postId: number, signal: AbortSignal) {
+  const { data } = await api.get<{ eligible: boolean; enabled: boolean }>(`/posts/${postId}/share-link`, { signal });
+  return data;
+}
+
+export async function createPostShareLink(postId: number, signal: AbortSignal, externalThumbnail?: boolean): Promise<string> {
+  const body = externalThumbnail === undefined ? undefined : { externalThumbnail };
+  const { data } = await api.post<{ url: string }>(`/posts/${postId}/share-link`, body, { signal });
+  return data.url;
+}
+
+export async function resolvePostShareLink(code: string, signal: AbortSignal): Promise<number> {
+  const { data } = await api.get<{ postId: number }>(`/post-links/${encodeURIComponent(code)}`, { signal });
+  return data.postId;
+}
+
 export type SharePostToConnectionsPayload = {
   recipientIds: number[];
   message?: string;

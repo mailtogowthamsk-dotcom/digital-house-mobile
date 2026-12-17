@@ -1,6 +1,7 @@
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "../ui/AnimatedPopup";
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Modal,
   View,
   Text,
   Image,
@@ -239,6 +240,8 @@ export function AdvertisementViewerSheet({
   onAction
 }: Props) {
   const { colors, mode } = useTheme();
+  const popup = useAnimatedPopup(visible);
+  const close = () => popup.dismiss(onClose);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const sheetMaxHeight = Math.round(windowHeight * 0.9);
@@ -285,7 +288,6 @@ export function AdvertisementViewerSheet({
       StyleSheet.create({
         overlay: {
           flex: 1,
-          backgroundColor: "rgba(15, 23, 42, 0.55)",
           justifyContent: "flex-end"
         },
         sheet: {
@@ -481,18 +483,16 @@ export function AdvertisementViewerSheet({
   };
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
       visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={close}
       statusBarTranslucent
       presentationStyle="overFullScreen"
-      {...(Platform.OS === "android" ? { navigationBarTranslucent: true } : null)}
     >
       <View style={s.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Dismiss advertisement" />
-        <View style={s.sheet}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss advertisement" />
+        <Animated.View style={[s.sheet, popup.surfaceStyle]}>
           {hasMedia ? (
             <View style={s.mediaHero}>
               {visible && videoUri ? (
@@ -515,9 +515,9 @@ export function AdvertisementViewerSheet({
                     <Text style={s.badgeText}>ADVERTISEMENT</Text>
                   </View>
                   <View style={s.headerSpacer} />
-                  <Pressable onPress={onClose} style={s.closeBtnHero} accessibilityLabel="Close">
+                  <PopupAction onPress={close} style={s.closeBtnHero} accessibilityLabel="Close">
                     <Ionicons name="close" size={18} color="#FFFFFF" />
-                  </Pressable>
+                  </PopupAction>
                 </View>
               </View>
             </View>
@@ -531,9 +531,9 @@ export function AdvertisementViewerSheet({
                   <Text style={s.badgeText}>ADVERTISEMENT</Text>
                 </View>
                 <View style={s.headerSpacer} />
-                <Pressable onPress={onClose} style={s.closeBtn} accessibilityLabel="Close">
+                <PopupAction onPress={close} style={s.closeBtn} accessibilityLabel="Close">
                   <Ionicons name="close" size={18} color={colors.text} />
-                </Pressable>
+                </PopupAction>
               </View>
             </>
           )}
@@ -690,8 +690,8 @@ export function AdvertisementViewerSheet({
           ) : (
             <View style={{ height: Math.max(insets.bottom, spacing.md) + 8 }} />
           )}
-        </View>
+        </Animated.View>
       </View>
-    </Modal>
+    </AnimatedPopup>
   );
 }

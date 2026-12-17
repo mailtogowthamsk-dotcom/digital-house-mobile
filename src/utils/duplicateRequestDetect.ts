@@ -40,7 +40,10 @@ export function noteOutgoingRequest(method: string, url: string): void {
   // Only flag GETs — POSTs often legitimately repeat
   if (m !== "get") return;
   const path = normalizePath(url);
-  const key = `${m}:${path}`;
+  // The same route can fetch different pages, filters, or sort orders.
+  // Keep the query in the comparison key without logging its values.
+  const query = url.split("#", 1)[0].split("?").slice(1).join("?");
+  const key = `${m}:${path}?${query}`;
   const now = Date.now();
   const win = windowMs();
   const prev = recent.get(key);

@@ -385,15 +385,13 @@ export function ExploreScreen({ active, bottomInset = 72, topInset = 0 }: Props)
         initialNumToRender={FEED_FLATLIST_PERF.initialNumToRender}
       />
 
-      {commentPost ? (
-        <CommentSheet
-          visible
-          postId={Number(commentPost.id)}
-          postTitle={commentPost.title}
-          onClose={() => setCommentPost(null)}
-          onCommentCountChange={handleCommentCountChange}
-        />
-      ) : null}
+      <CommentSheet
+        visible={commentPost != null}
+        postId={Number(commentPost?.id ?? 0)}
+        postTitle={commentPost?.title ?? ""}
+        onClose={() => setCommentPost(null)}
+        onCommentCountChange={handleCommentCountChange}
+      />
 
       <LikesBottomSheet
         visible={likesPostId != null}

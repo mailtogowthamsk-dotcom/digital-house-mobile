@@ -8,18 +8,15 @@ import React, {
   useState
 } from "react";
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
   Pressable,
-  Animated,
-  Platform,
   Dimensions,
-  ScrollView,
-  Easing
+  ScrollView
 } from "react-native";
-import { BlurView } from "expo-blur";
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "../components/ui/AnimatedPopup";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../theme/ThemeContext";
@@ -170,31 +167,15 @@ function AlertIcon({ spec }: { spec: IconSpec }) {
 
 function DialogAlert({
   request,
-  onDismiss
+  onDismiss,
+  surfaceStyle
 }: {
   request: AlertRequest;
+  surfaceStyle: ReturnType<typeof useAnimatedPopup>["surfaceStyle"];
   onDismiss: (button?: AppAlertButton) => void;
 }) {
   const { colors } = useTheme();
-  const scale = useRef(new Animated.Value(0.94)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
   const icon = iconForVariant(request.variant, colors);
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.spring(scale, {
-        toValue: 1,
-        useNativeDriver: true,
-        friction: 8,
-        tension: 120
-      }),
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 180,
-        useNativeDriver: true
-      })
-    ]).start();
-  }, [scale, opacity]);
 
   const isRow = request.buttons.length === 2;
 
@@ -203,10 +184,9 @@ function DialogAlert({
       <Animated.View
         style={[
           s.popup,
+          surfaceStyle,
           {
             backgroundColor: colors.surface,
-            opacity,
-            transform: [{ scale }]
           }
         ]}
       >
@@ -243,41 +223,25 @@ function DialogAlert({
 
 function ActionSheetAlert({
   request,
-  onDismiss
+  onDismiss,
+  surfaceStyle
 }: {
   request: AlertRequest;
+  surfaceStyle: ReturnType<typeof useAnimatedPopup>["surfaceStyle"];
   onDismiss: (button?: AppAlertButton) => void;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const translateY = useRef(new Animated.Value(48)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
   const { actionButtons, cancel } = splitButtons(request.buttons);
   const options = actionButtons.length > 0 ? actionButtons : request.buttons;
   const scrollable = options.length > 5;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      }),
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 220,
-        useNativeDriver: true
-      })
-    ]).start();
-  }, [translateY, opacity]);
 
   const optionList = (
     <>
       {options.map((btn, idx) => {
         const isDestructive = btn.style === "destructive";
         return (
-          <Pressable
+          <PopupAction
             key={`${btn.text}-${idx}`}
             style={({ pressed }) => [
               s.sheetOption,
@@ -306,7 +270,7 @@ function ActionSheetAlert({
             ) : (
               <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
             )}
-          </Pressable>
+          </PopupAction>
         );
       })}
     </>
@@ -317,10 +281,9 @@ function ActionSheetAlert({
       <Animated.View
         style={[
           s.sheetCard,
+          surfaceStyle,
           {
             backgroundColor: colors.surface,
-            opacity,
-            transform: [{ translateY }],
             paddingBottom: Math.max(insets.bottom, spacing.md)
           }
         ]}
@@ -342,7 +305,7 @@ function ActionSheetAlert({
         </View>
 
         {cancel ? (
-          <Pressable
+          <PopupAction
             style={({ pressed }) => [
               s.sheetCancel,
               {
@@ -354,7 +317,7 @@ function ActionSheetAlert({
             onPress={() => onDismiss(cancel)}
           >
             <Text style={[s.sheetCancelText, { color: colors.text }]}>{cancel.text}</Text>
-          </Pressable>
+          </PopupAction>
         ) : null}
       </Animated.View>
     </View>
@@ -379,7 +342,7 @@ function AlertButton({
   const { colors } = useTheme();
 
   return (
-    <Pressable
+    <PopupAction
       style={({ pressed }) => [
         stacked ? s.btnStackItem : s.btnRowItem,
         isPrimary && { backgroundColor: colors.primary },
@@ -414,7 +377,7 @@ function AlertButton({
       >
         {btn.text}
       </Text>
-    </Pressable>
+    </PopupAction>
   );
 }
 
@@ -426,25 +389,30 @@ function AppAlertModal({
   onClose: (id: number) => void;
 }) {
   const { colors } = useTheme();
+  const popup = useAnimatedPopup(request != null);
+  const { dismiss: animateDismiss } = popup;
 
   const dismiss = useCallback(
     (button?: AppAlertButton) => {
       if (!request) return;
-      onClose(request.id);
-      button?.onPress?.();
+      animateDismiss(() => {
+        onClose(request.id);
+        button?.onPress?.();
+      });
     },
-    [onClose, request]
+    [animateDismiss, onClose, request]
   );
 
-  if (!request) return null;
+  if (!request) return <AnimatedPopup popup={popup} visible={false} />;
 
   const isActionSheet = request.variant === "actionSheet";
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
+      blur
+      backdropColor={colors.overlay}
       visible
-      transparent
-      animationType="none"
       statusBarTranslucent
       onRequestClose={() => {
         if (request.cancelable) dismiss();
@@ -456,19 +424,13 @@ function AppAlertModal({
           if (request.cancelable) dismiss();
         }}
       >
-        {Platform.OS === "ios" ? (
-          <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
-        ) : (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]} />
-        )}
-
         {isActionSheet ? (
-          <ActionSheetAlert request={request} onDismiss={dismiss} />
+          <ActionSheetAlert request={request} onDismiss={dismiss} surfaceStyle={popup.surfaceStyle} />
         ) : (
-          <DialogAlert request={request} onDismiss={dismiss} />
+          <DialogAlert request={request} onDismiss={dismiss} surfaceStyle={popup.surfaceStyle} />
         )}
       </Pressable>
-    </Modal>
+    </AnimatedPopup>
   );
 }
 
@@ -524,7 +486,7 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppAlertContext.Provider value={value}>
       {children}
-      <AppAlertModal request={active} onClose={onClose} />
+      <AppAlertModal key={active?.id} request={active} onClose={onClose} />
     </AppAlertContext.Provider>
   );
 }

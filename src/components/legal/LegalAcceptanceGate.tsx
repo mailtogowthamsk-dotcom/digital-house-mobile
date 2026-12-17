@@ -1,9 +1,9 @@
+import { PopupWindow } from "../ui/AnimatedPopup";
 import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
-  Modal,
   Pressable,
   ActivityIndicator,
   ScrollView
@@ -96,7 +96,7 @@ export function LegalAcceptanceGate({ visible, status, onAccepted }: Props) {
   if (!show) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => {}}>
+    <PopupWindow visible animationType="fade" onRequestClose={() => {}}>
       <View
         style={[
           styles.backdrop,
@@ -200,7 +200,7 @@ export function LegalAcceptanceGate({ visible, status, onAccepted }: Props) {
           </Text>
         </View>
       </View>
-    </Modal>
+    </PopupWindow>
   );
 }
 

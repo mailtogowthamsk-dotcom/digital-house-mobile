@@ -31,7 +31,7 @@ function keyboardFrameOverlap(event: KeyboardEvent): number {
     : reportedKeyboardHeight(event);
 }
 
-function useKeyboardMetric(measure: (e: KeyboardEvent) => number, enabled = true): number {
+function useKeyboardMetric(measure: (e: KeyboardEvent) => number, enabled = true, androidHideDelay = 160): number {
   const [height, setHeight] = useState(0);
 
   useEffect(() => {
@@ -51,11 +51,11 @@ function useKeyboardMetric(measure: (e: KeyboardEvent) => number, enabled = true
     const showSub = Keyboard.addListener(showEvent, apply);
     const hideSub = Keyboard.addListener(hideEvent, () => {
       // Gboard emoji / sticker panels fire hide without unfocusing the field.
-      if (Platform.OS === "android") {
+      if (Platform.OS === "android" && androidHideDelay > 0) {
         hideTimer = setTimeout(() => {
           hideTimer = null;
           setHeight(0);
-        }, 160);
+        }, androidHideDelay);
         return;
       }
       setHeight(0);
@@ -71,7 +71,7 @@ function useKeyboardMetric(measure: (e: KeyboardEvent) => number, enabled = true
       willChangeSub?.remove();
       didChangeSub.remove();
     };
-  }, [measure, enabled]);
+  }, [measure, enabled, androidHideDelay]);
 
   return enabled ? height : 0;
 }
@@ -80,8 +80,8 @@ function useKeyboardMetric(measure: (e: KeyboardEvent) => number, enabled = true
  * Full IME height from the screen bottom.
  * Android Modals need this — they do not receive adjustResize.
  */
-export function useKeyboardScreenHeight(): number {
-  return useKeyboardMetric(keyboardScreenOverlapPx);
+export function useKeyboardScreenHeight(options?: { androidHideDelay?: number }): number {
+  return useKeyboardMetric(keyboardScreenOverlapPx, true, options?.androidHideDelay);
 }
 
 /** Keyboard overlap left after any Android window resize, including overlay-only windows. */

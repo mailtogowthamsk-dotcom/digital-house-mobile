@@ -1,10 +1,11 @@
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "./AnimatedPopup";
 import React, { useMemo, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
-  Modal,
   FlatList,
   Keyboard,
   TextInput,
@@ -55,6 +56,7 @@ export function Dropdown({
 }: DropdownProps) {
   const { colors, mode } = useTheme();
   const [open, setOpen] = useState(false);
+  const popup = useAnimatedPopup(open);
   const [query, setQuery] = useState("");
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -82,11 +84,11 @@ export function Dropdown({
   const sheetHeight = Math.max(240, Math.min(estimatedListH + Math.max(insets.bottom, 12), Math.round(windowHeight * 0.72)));
   const sheetBottomPad = keyboardOpen ? 0 : Math.max(insets.bottom, 16);
 
-  const close = () => {
+  const close = () => popup.dismiss(() => {
     if (searchable) Keyboard.dismiss();
     setOpen(false);
     setQuery("");
-  };
+  });
 
   const fieldBg = forceLightField ? "#F3F4F6" : colors.surfaceElevated;
   const fieldBorder = forceLightField ? "#E5E7EB" : colors.border;
@@ -133,20 +135,20 @@ export function Dropdown({
       </Pressable>
 
       {error ? <Text style={{ color: colors.error, fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
-      <Modal
+      <AnimatedPopup
+        popup={popup}
+        backdropColor={colors.overlay}
         visible={open}
-        transparent
-        animationType="fade"
         onRequestClose={close}
         statusBarTranslucent
       >
-        {/* Android Modal already resizes for the keyboard. */}
-        <AppKeyboardAvoidingView style={[s.overlay, { backgroundColor: colors.overlay }]} androidPad={false}>
+        <AppKeyboardAvoidingView style={s.overlay}>
           <View style={[s.dock, { paddingTop: insets.top }]} pointerEvents="box-none">
             <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss" />
-            <View
+            <Animated.View
               style={[
                 s.sheet,
+                popup.surfaceStyle,
                 {
                   height: keyboardOpen ? "100%" : sheetHeight,
                   paddingBottom: sheetBottomPad,
@@ -168,14 +170,14 @@ export function Dropdown({
                     {filtered.length} option{filtered.length === 1 ? "" : "s"}
                   </Text>
                 </View>
-                <Pressable
+                <PopupAction
                   onPress={close}
                   hitSlop={12}
                   accessibilityLabel="Close"
                   style={[s.closeBtn, { backgroundColor: optionIdleBg, borderColor: sheetBorder }]}
                 >
                   <Ionicons name="close" size={20} color={titleColor} />
-                </Pressable>
+                </PopupAction>
               </View>
 
               {searchable ? (
@@ -300,10 +302,10 @@ export function Dropdown({
                   );
                 }}
               />
-            </View>
+            </Animated.View>
           </View>
         </AppKeyboardAvoidingView>
-      </Modal>
+      </AnimatedPopup>
     </View>
   );
 }

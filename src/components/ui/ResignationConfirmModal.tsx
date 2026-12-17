@@ -1,15 +1,13 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import {
   View,
   Text,
   StyleSheet,
-  Modal,
   Pressable,
-  Animated,
-  Dimensions,
-  Platform
+  Dimensions
 } from "react-native";
-import { BlurView } from "expo-blur";
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "./AnimatedPopup";
 import { LinearGradient } from "expo-linear-gradient";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -36,58 +34,22 @@ export function ResignationConfirmModal({
   onResign,
   onDismiss
 }: ResignationConfirmModalProps) {
-  const scale = useRef(new Animated.Value(0.9)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (visible) {
-      Animated.parallel([
-        Animated.spring(scale, {
-          toValue: 1,
-          useNativeDriver: true,
-          friction: 8,
-          tension: 100
-        }),
-        Animated.timing(opacity, {
-          toValue: 1,
-          duration: 200,
-          useNativeDriver: true
-        })
-      ]).start();
-    } else {
-      scale.setValue(0.9);
-      opacity.setValue(0);
-    }
-  }, [visible, scale, opacity]);
-
+  const popup = useAnimatedPopup(visible);
   const handleBackdropPress = () => {
-    onDismiss?.();
+    if (onDismiss) popup.dismiss(onDismiss);
   };
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
+      blur
       visible={visible}
-      transparent
-      animationType="none"
       statusBarTranslucent
-      onRequestClose={onDismiss}
+      onRequestClose={handleBackdropPress}
     >
       <Pressable style={s.backdrop} onPress={handleBackdropPress}>
-        {Platform.OS === "ios" ? (
-          <BlurView intensity={40} tint="light" style={StyleSheet.absoluteFill} />
-        ) : (
-          <View style={[StyleSheet.absoluteFill, s.backdropFallback]} />
-        )}
         <Pressable style={s.centered} onPress={(e) => e.stopPropagation()}>
-          <Animated.View
-            style={[
-              s.popup,
-              {
-                opacity,
-                transform: [{ scale }]
-              }
-            ]}
-          >
+          <Animated.View style={[s.popup, popup.surfaceStyle]}>
             {/* Optional soft icon – minimal house / community, gradient */}
             <View style={s.iconWrap}>
               <LinearGradient
@@ -107,9 +69,9 @@ export function ResignationConfirmModal({
             </Text>
 
             <View style={s.buttons}>
-              <Pressable
+              <PopupAction
                 style={({ pressed }) => [s.btnPrimaryWrap, pressed && s.btnPressed]}
-                onPress={onStay}
+                onPress={() => popup.dismiss(onStay)}
               >
                 <LinearGradient
                   colors={[BLUE, ORANGE]}
@@ -119,18 +81,18 @@ export function ResignationConfirmModal({
                 >
                   <Text style={s.btnPrimaryText}>Stay with Digital House</Text>
                 </LinearGradient>
-              </Pressable>
-              <Pressable
+              </PopupAction>
+              <PopupAction
                 style={({ pressed }) => [s.btnSecondary, pressed && s.btnPressed]}
                 onPress={onResign}
               >
                 <Text style={s.btnSecondaryText}>Resign</Text>
-              </Pressable>
+              </PopupAction>
             </View>
           </Animated.View>
         </Pressable>
       </Pressable>
-    </Modal>
+    </AnimatedPopup>
   );
 }
 
@@ -139,9 +101,6 @@ const s = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center"
-  },
-  backdropFallback: {
-    backgroundColor: "rgba(0,0,0,0.4)"
   },
   centered: {
     width: "100%",

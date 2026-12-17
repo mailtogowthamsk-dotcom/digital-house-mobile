@@ -15,7 +15,7 @@ export type LikesTarget =
   | { type: "reel"; id: number }
   | { type: "comment"; id: number };
 
-const PAGE_SIZE = 30;
+const PAGE_SIZE = 20;
 
 async function fetchLikes(
   target: LikesTarget,
@@ -54,6 +54,7 @@ export function useLikesList(
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [settledTargetKey, setSettledTargetKey] = useState<string | null>(null);
 
   const targetKey = target ? `${target.type}:${target.id}` : null;
   const offsetRef = useRef(0);
@@ -102,23 +103,31 @@ export function useLikesList(
       } finally {
         if (reqId === requestIdRef.current) {
           inFlightRef.current = false;
+          if (mode !== "more") setSettledTargetKey(targetKey);
           setLoading(false);
           setRefreshing(false);
           setLoadingMore(false);
         }
       }
     },
-    [target, enabled, hasMore]
+    [target, targetKey, enabled, hasMore]
   );
 
   useEffect(() => {
+    requestIdRef.current += 1;
+    inFlightRef.current = false;
     offsetRef.current = 0;
     setItems([]);
     setTotal(0);
     setHasMore(false);
     setError(null);
+    setSettledTargetKey(null);
+    setLoading(false);
+    setLoadingMore(false);
+    setRefreshing(false);
     if (!enabled || !targetKey) return;
     void loadPage("initial");
+    return () => { requestIdRef.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when target/visibility changes
   }, [targetKey, enabled]);
 
@@ -133,7 +142,7 @@ export function useLikesList(
   return {
     items,
     total,
-    loading,
+    loading: loading || (enabled && targetKey !== null && settledTargetKey !== targetKey),
     loadingMore,
     refreshing,
     error,

@@ -1,6 +1,5 @@
-import React, { memo, useCallback, useMemo } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -16,7 +15,8 @@ import { spacing, radius } from "../../theme/spacing";
 import { useLikesList, type LikesTarget } from "../../hooks/useLikesList";
 import { LikerRow } from "./LikerRow";
 import type { PostLiker } from "../../api/posts.api";
-import { Shimmer } from "../ui/Shimmer";
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "../ui/AnimatedPopup";
 
 type LikesBottomSheetProps = {
   visible: boolean;
@@ -27,15 +27,16 @@ type LikesBottomSheetProps = {
 };
 
 function SkeletonRows() {
-  const { colors } = useTheme();
+  const { colors, mode } = useTheme();
+  const placeholder = { backgroundColor: mode === "dark" ? colors.border : "#E8ECF0" };
   return (
     <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.md }}>
       {[0, 1, 2, 3, 4, 5].map((i) => (
         <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
-          <Shimmer width={48} height={48} borderRadius={24} />
+          <View style={[placeholder, { width: 48, height: 48, borderRadius: 24 }]} />
           <View style={{ flex: 1, gap: 8 }}>
-            <Shimmer height={14} borderRadius={6} style={{ width: "55%" }} />
-            <Shimmer height={12} borderRadius={6} style={{ width: "35%" }} />
+            <View style={[placeholder, { height: 14, borderRadius: 6, width: "55%" }]} />
+            <View style={[placeholder, { height: 12, borderRadius: 6, width: "35%" }]} />
           </View>
         </View>
       ))}
@@ -55,6 +56,14 @@ function LikesBottomSheetInner({
 }: LikesBottomSheetProps) {
   const { colors, mode } = useTheme();
   const insets = useSafeAreaInsets();
+  const popup = useAnimatedPopup(visible, "bottom");
+  const { dismiss } = popup;
+  const close = useCallback(() => dismiss(onClose), [dismiss, onClose]);
+  const openUser = useCallback((liker: PostLiker) => dismiss(() => onUserPress(liker)), [dismiss, onUserPress]);
+  const scrolledRef = useRef(false);
+  useEffect(() => {
+    scrolledRef.current = false;
+  }, [visible, target?.id, target?.type]);
   const {
     items,
     total,
@@ -65,22 +74,20 @@ function LikesBottomSheetInner({
     hasMore,
     reload,
     loadMore
-  } = useLikesList(target, visible && target != null);
+  } = useLikesList(target, popup.entered && target != null);
 
   const s = useMemo(
     () =>
       StyleSheet.create({
         overlay: {
           flex: 1,
-          backgroundColor: "rgba(15, 23, 42, 0.45)",
           justifyContent: "flex-end"
         },
         sheet: {
           backgroundColor: colors.surface,
           borderTopLeftRadius: radius.xl,
           borderTopRightRadius: radius.xl,
-          maxHeight: "78%",
-          minHeight: 320,
+          height: "78%",
           paddingBottom: Math.max(insets.bottom, spacing.md)
         },
         handleWrap: { alignItems: "center", paddingTop: spacing.sm, paddingBottom: spacing.xs },
@@ -141,6 +148,7 @@ function LikesBottomSheetInner({
         },
         retryText: { color: "#fff", fontWeight: "700", fontSize: 13 },
         footer: { paddingVertical: spacing.md, alignItems: "center" },
+        list: { flex: 1, minHeight: 0 },
         listContent: { paddingBottom: spacing.lg, flexGrow: 1 }
       }),
     [colors, mode, insets.bottom]
@@ -149,16 +157,18 @@ function LikesBottomSheetInner({
   const keyExtractor = useCallback((item: PostLiker) => String(item.userId), []);
 
   const renderItem = useCallback(
-    ({ item }: { item: PostLiker }) => <LikerRow liker={item} onPress={onUserPress} />,
-    [onUserPress]
+    ({ item }: { item: PostLiker }) => <LikerRow liker={item} onPress={openUser} />,
+    [openUser]
   );
 
   const onEndReached = useCallback(() => {
-    if (hasMore && !loadingMore && !loading) void loadMore();
-  }, [hasMore, loadingMore, loading, loadMore]);
+    if (!scrolledRef.current || !hasMore || loadingMore || loading || refreshing || error) return;
+    scrolledRef.current = false;
+    void loadMore();
+  }, [hasMore, loadingMore, loading, refreshing, error, loadMore]);
 
   const listEmpty = useMemo(() => {
-    if (loading) return <SkeletonRows />;
+    if (!popup.entered || loading) return <SkeletonRows />;
     if (error) {
       return (
         <View style={s.errorWrap}>
@@ -178,42 +188,43 @@ function LikesBottomSheetInner({
         <Text style={s.emptyBody}>Be the first to like this post.</Text>
       </View>
     );
-  }, [loading, error, s, reload]);
+  }, [popup.entered, loading, error, s, reload]);
 
   const subtitle =
     total > 0 ? `${total} ${total === 1 ? "like" : "likes"}` : "People who liked this";
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
       visible={visible}
-      transparent
-      animationType="slide"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={close}
     >
       <View style={s.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Dismiss" />
-        <View style={s.sheet}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss" />
+        <Animated.View style={[s.sheet, popup.surfaceStyle]}>
           <View style={s.handleWrap}>
             <View style={s.handle} />
           </View>
           <View style={s.header}>
             <View style={s.headerText}>
               <Text style={s.title}>{title}</Text>
-              <Text style={s.subtitle}>{subtitle}</Text>
+              <Text style={s.subtitle} numberOfLines={1}>{subtitle}</Text>
             </View>
-            <Pressable style={s.closeBtn} onPress={onClose} hitSlop={8}>
+            <PopupAction style={s.closeBtn} onPress={close} hitSlop={8}>
               <Ionicons name="close" size={20} color={colors.text} />
-            </Pressable>
+            </PopupAction>
           </View>
 
           <FlatList
+            style={s.list}
             data={loading && items.length === 0 ? [] : items}
             keyExtractor={keyExtractor}
             renderItem={renderItem}
             ListEmptyComponent={listEmpty}
             contentContainerStyle={s.listContent}
             onEndReached={onEndReached}
+            onScrollBeginDrag={() => { scrolledRef.current = true; }}
             onEndReachedThreshold={0.35}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={() => void reload()} />
@@ -223,6 +234,12 @@ function LikesBottomSheetInner({
                 <View style={s.footer}>
                   <ActivityIndicator color={colors.primary} />
                 </View>
+              ) : error && items.length > 0 ? (
+                <View style={s.footer}>
+                  <Pressable style={s.retry} onPress={() => void loadMore()}>
+                    <Text style={s.retryText}>Retry loading likes</Text>
+                  </Pressable>
+                </View>
               ) : null
             }
             initialNumToRender={12}
@@ -231,9 +248,9 @@ function LikesBottomSheetInner({
             removeClippedSubviews
             showsVerticalScrollIndicator={false}
           />
-        </View>
+        </Animated.View>
       </View>
-    </Modal>
+    </AnimatedPopup>
   );
 }
 

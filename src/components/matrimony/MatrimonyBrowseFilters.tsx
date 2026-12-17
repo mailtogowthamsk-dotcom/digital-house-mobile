@@ -1,6 +1,7 @@
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "../ui/AnimatedPopup";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -83,6 +84,8 @@ type Props = {
 
 export function MatrimonyBrowseFilters({ visible, initial, onClose, onApply, onClear }: Props) {
   const { colors, mode } = useTheme();
+  const popup = useAnimatedPopup(visible);
+  const close = () => popup.dismiss(onClose);
   const accent = mode === "dark" ? "#F3B5D0" : "#753B56";
   const selectedFill = mode === "dark" ? "#753B5655" : "#FCECF1";
   const insets = useSafeAreaInsets();
@@ -142,13 +145,14 @@ export function MatrimonyBrowseFilters({ visible, initial, onClose, onApply, onC
   const scrollMaxHeight = Math.max(120, sheetMaxHeight - 120 - sheetBottomPad);
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose} statusBarTranslucent>
+    <AnimatedPopup popup={popup} visible={visible} onRequestClose={close} statusBarTranslucent>
       <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close filters" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close filters" />
         <ModalKeyboardAvoiding>
-          <View
+          <Animated.View
             style={[
               styles.sheet,
+              popup.surfaceStyle,
               {
                 backgroundColor: colors.surface,
                 paddingBottom: sheetBottomPad,
@@ -165,14 +169,14 @@ export function MatrimonyBrowseFilters({ visible, initial, onClose, onApply, onC
                 Same-kulam and partner preferences still apply.
               </Text>
             </View>
-            <Pressable
-              onPress={onClose}
+            <PopupAction
+              onPress={close}
               accessibilityRole="button"
               accessibilityLabel="Close filters"
               style={[styles.closeBtn, { backgroundColor: colors.surfaceElevated }]}
             >
               <Ionicons name="close" size={22} color={colors.text} />
-            </Pressable>
+            </PopupAction>
           </View>
 
           <ScrollView
@@ -370,24 +374,23 @@ export function MatrimonyBrowseFilters({ visible, initial, onClose, onApply, onC
             </Pressable>
             <PrimaryButton
               title="Apply filters"
-              onPress={() => {
+              onPress={() => popup.dismiss(() => {
                 Keyboard.dismiss();
                 onApply(draft);
-              }}
+              })}
               style={{ ...matrimonyLayout.button, flex: 1, backgroundColor: "#753B56" }}
             />
           </View>
-          </View>
+          </Animated.View>
         </ModalKeyboardAvoiding>
       </View>
-    </Modal>
+    </AnimatedPopup>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
     justifyContent: "flex-end"
   },
   sheet: {

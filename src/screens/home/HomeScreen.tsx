@@ -27,6 +27,7 @@ import {
 import type { FeedPostCardActions } from "../../components/home/FeedPostCardRow";
 import type { PostCardData } from "../../components/home";
 import { CommentSheet } from "../../components/feed/CommentSheet";
+import { TabCrossfadePane, useTabCrossfade } from "../../navigation/TabCrossfade";
 import { PaginationFooter } from "../../components/ui/PaginationFooter";
 import { LikesBottomSheet } from "../../components/likes/LikesBottomSheet";
 import {
@@ -132,6 +133,7 @@ export function HomeScreen() {
   const activeTab = route.params?.tab === "explore" ? "explore" : "home";
   const showExplore = activeTab === "explore";
   const focused = useIsFocused();
+  const feedTransition = useTabCrossfade(activeTab, focused);
   const showHomeMedia = focused && !showExplore;
   const [exploreMounted, setExploreMounted] = useState(showExplore);
   const homePaneActive = useRef(showHomeMedia);
@@ -502,14 +504,7 @@ export function HomeScreen() {
           isMediaPreload={showHomeMedia ? undefined : false}
           isMediaRetain={showHomeMedia ? undefined : false}
         />
-        {index === 0 ? (
-          <>
-            <PlatformAnnouncementCard />
-            {showWelcomeCard && welcomeUser ? (
-              <DismissibleWelcomeCard userName={welcomeUser.name} avatarUri={welcomeUser.profileImage} />
-            ) : null}
-          </>
-        ) : null}
+        {index === 0 ? <PlatformAnnouncementCard /> : null}
         {index === sponsorRowIndex ? (
           <View collapsable={false}>
             <PaidFeedAd placement="home" refreshKey={adRefreshKey} />
@@ -518,7 +513,7 @@ export function HomeScreen() {
         ) : null}
       </>
     ),
-    [sponsorRowIndex, adRefreshKey, showWelcomeCard, welcomeUser, showHomeMedia]
+    [sponsorRowIndex, adRefreshKey, showHomeMedia]
   );
 
   const keyExtractor = useCallback((item: PostCardData) => item.id, []);
@@ -564,7 +559,6 @@ export function HomeScreen() {
       StyleSheet.create({
         container: { flex: 1, backgroundColor: colors.background },
         feedList: { flex: 1, backgroundColor: "transparent" },
-        inactivePane: { opacity: 0 },
         headerPad: { paddingHorizontal: PADDING },
         section: { marginBottom: SECTION_MARGIN },
         feedSkeleton: { marginBottom: 0 },
@@ -661,11 +655,16 @@ export function HomeScreen() {
           />
         </View>
 
+        {showWelcomeCard && welcomeUser ? (
+          <DismissibleWelcomeCard userName={welcomeUser.name} avatarUri={welcomeUser.profileImage} />
+        ) : null}
         {feedItems.length === 0 ? <PlatformAnnouncementCard /> : null}
       </>
     ),
     [
       feedItems.length,
+      showWelcomeCard,
+      welcomeUser,
       showSummaryError,
       retrySummary,
       s,
@@ -767,12 +766,7 @@ export function HomeScreen() {
       <PlatformBannerStrip />
 
       <View style={s.feedList}>
-        <View
-          style={[StyleSheet.absoluteFill, showExplore && s.inactivePane]}
-          pointerEvents={showExplore ? "none" : "auto"}
-          accessibilityElementsHidden={showExplore}
-          importantForAccessibility={showExplore ? "no-hide-descendants" : "auto"}
-        >
+        <TabCrossfadePane paneKey="home" transition={feedTransition} backgroundColor={colors.background}>
           <FlatList
             ref={listRef}
             style={s.feedList}
@@ -807,32 +801,25 @@ export function HomeScreen() {
               />
             }
           />
-        </View>
+        </TabCrossfadePane>
         {exploreMounted || showExplore ? (
-          <View
-            style={[StyleSheet.absoluteFill, !showExplore && s.inactivePane]}
-            pointerEvents={showExplore ? "auto" : "none"}
-            accessibilityElementsHidden={!showExplore}
-            importantForAccessibility={showExplore ? "auto" : "no-hide-descendants"}
-          >
+          <TabCrossfadePane paneKey="explore" transition={feedTransition} backgroundColor={colors.background}>
             <ExploreScreen
               active={focused && showExplore}
               bottomInset={exploreBottomPad}
               topInset={listTopPad}
             />
-          </View>
+          </TabCrossfadePane>
         ) : null}
       </View>
 
-      {commentPost ? (
-        <CommentSheet
-          visible
-          postId={Number(commentPost.id)}
-          postTitle={commentPost.title}
-          onClose={() => setCommentPost(null)}
-          onCommentCountChange={handleCommentCountChange}
-        />
-      ) : null}
+      <CommentSheet
+        visible={commentPost != null}
+        postId={Number(commentPost?.id ?? 0)}
+        postTitle={commentPost?.title ?? ""}
+        onClose={() => setCommentPost(null)}
+        onCommentCountChange={handleCommentCountChange}
+      />
 
       <LikesBottomSheet
         visible={likesPostId != null}

@@ -42,6 +42,7 @@ type Props = {
   onTogglePlayRef?: React.MutableRefObject<(() => void) | null>;
   onDoubleTapLike?: () => void;
   onLocalCacheFailed?: (localUri: string) => void;
+  onPlaybackError?: () => void;
 };
 
 function mediaBaseUrl(uri: string): string {
@@ -80,6 +81,8 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
   var wantPlay=${autoplay ? "true" : "false"};
   var userPaused=false;
   var playGen=0;
+  var playBlocked=false;
+  var mediaFailed=false;
   function post(msg){
     try{window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(msg);}catch(e){}
   }
@@ -92,11 +95,16 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
   v.src=src;
   v.addEventListener('playing',function(){post('playing');});
   v.addEventListener('pause',function(){post('paused');});
-  v.addEventListener('error',function(){post('error');});
+  v.addEventListener('error',function(){
+    if(mediaFailed)return;
+    mediaFailed=true;
+    playGen++;
+    post('error:'+(v.error?v.error.code:0));
+  });
   v.addEventListener('loadeddata',function(){post('ready');tryPlay();});
   v.addEventListener('canplay',function(){tryPlay();});
   function tryPlay(){
-    if(!wantPlay||userPaused)return;
+    if(!wantPlay||userPaused||playBlocked||mediaFailed)return;
     var gen=++playGen;
     var p=v.play();
     if(!p||!p.catch)return;
@@ -112,15 +120,20 @@ function buildHtml(uri: string, muted: boolean, autoplay: boolean, fullscreen = 
         if(p2&&p2.catch)p2.catch(function(err2){
           if(gen!==playGen||!wantPlay||userPaused)return;
           if(err2&&err2.name==='AbortError')return;
+          playBlocked=true;
           post('play_blocked');
         });
         return;
       }
+      playBlocked=true;
       post('play_blocked');
     });
   }
   window.__dhSetMuted=function(m){applyMuted(m);};
-  window.__dhPlay=function(){userPaused=false;wantPlay=true;tryPlay();};
+  window.__dhPlay=function(retry){
+    if(retry!==false)playBlocked=false;
+    userPaused=false;wantPlay=true;tryPlay();
+  };
   window.__dhPause=function(){userPaused=true;wantPlay=false;playGen++;try{v.pause();}catch(e){}};
   window.__dhSetWantPlay=function(w){
     wantPlay=!!w;
@@ -145,7 +158,8 @@ function AndroidFeedVideoInner({
   style,
   onTogglePlayRef,
   onDoubleTapLike,
-  onLocalCacheFailed
+  onLocalCacheFailed,
+  onPlaybackError
 }: Props) {
   const playbackAllowed = usePlaybackAllowed();
   const { muted, toggleMute } = useFeedAudioControls();
@@ -236,8 +250,7 @@ function AndroidFeedVideoInner({
   useEffect(() => {
     if (shouldPlay) {
       pauseOtherFeedVideos(pauseKeyRef.current);
-      inject("window.__dhSetWantPlay&&window.__dhSetWantPlay(true)");
-      inject("window.__dhPlay&&window.__dhPlay()");
+      inject("window.__dhPlay&&window.__dhPlay(false)");
       return;
     }
     inject("window.__dhSetWantPlay&&window.__dhSetWantPlay(false)");
@@ -247,8 +260,7 @@ function AndroidFeedVideoInner({
   const onWebLoadEnd = useCallback(() => {
     inject(`window.__dhSetMuted&&window.__dhSetMuted(${muted ? "true" : "false"})`);
     if (shouldPlay && !userPausedRef.current) {
-      inject("window.__dhSetWantPlay&&window.__dhSetWantPlay(true)");
-      inject("window.__dhPlay&&window.__dhPlay()");
+      inject("window.__dhPlay&&window.__dhPlay(false)");
     }
   }, [inject, muted, shouldPlay]);
 
@@ -297,9 +309,14 @@ function AndroidFeedVideoInner({
         }
         setPlaying(false);
         setReady(true);
-      } else if (msg === "error") {
-        if (__DEV__) console.warn("[AndroidFeedVideo] error", playUri.slice(0, 120));
+      } else if (msg.startsWith("error:")) {
         const isLocal = playUri.startsWith("file://") || playUri.startsWith("/");
+        if (__DEV__) {
+          console.info("[AndroidFeedVideo] media fallback", {
+            source: isLocal ? "cache" : "remote",
+            code: Number(msg.slice("error:".length))
+          });
+        }
         const remote =
           remoteUri && !remoteUri.startsWith("file://") && remoteUri !== playUri ? remoteUri : null;
         if (isLocal && remote && !fellBackRef.current) {
@@ -317,9 +334,10 @@ function AndroidFeedVideoInner({
         setErrored(true);
         setReady(true);
         setPlaying(false);
+        onPlaybackError?.();
       }
     },
-    [hidePosterSmoothly, muted, playUri, remoteUri, onLocalCacheFailed, posterOpacity]
+    [hidePosterSmoothly, muted, playUri, remoteUri, onLocalCacheFailed, onPlaybackError, posterOpacity, uri]
   );
 
   const togglePlay = useCallback(() => {

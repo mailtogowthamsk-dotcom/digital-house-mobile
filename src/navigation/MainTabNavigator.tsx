@@ -10,6 +10,8 @@ import { ProfileScreen } from "../screens/home/ProfileScreen";
 import { MessagesHubScreen } from "../screens/messages/MessagesHubScreen";
 import { clearFeedMediaFocus } from "../media/feedMediaFocus";
 import { pauseAllFeedVideos } from "../media/feedVideoPlayback";
+import { useTheme } from "../theme/ThemeContext";
+import { TabCrossfadePane, useTabCrossfade } from "./TabCrossfade";
 
 type TabOptions = { hideDock?: boolean };
 
@@ -35,6 +37,8 @@ function MainTabRouter(options: Parameters<typeof TabRouter>[0]): ReturnType<typ
 function TabLayout(props: Parameters<typeof useNavigationBuilder>[1]) {
   const { state, navigation, descriptors, NavigationContent } = useNavigationBuilder(MainTabRouter, props);
   const active = state.routes[state.index];
+  const { colors } = useTheme();
+  const transition = useTabCrossfade(active.key);
   const [visited, setVisited] = useState(() => new Set([active.key]));
   if (!visited.has(active.key)) setVisited(new Set([...visited, active.key]));
   const { bottom } = useSafeAreaInsets();
@@ -63,17 +67,15 @@ function TabLayout(props: Parameters<typeof useNavigationBuilder>[1]) {
 
   return (
     <NavigationContent>
-      <View style={styles.root}>
+      <View style={[styles.root, { backgroundColor: colors.background }]}>
         {state.routes.map((route) => {
           const focused = route.key === active.key;
           if (!focused && !visited.has(route.key)) return null;
           return (
-            <View key={route.key} style={[StyleSheet.absoluteFill, !focused && styles.hidden]}
-              pointerEvents={focused ? "auto" : "none"}
-              accessibilityElementsHidden={!focused}
-              importantForAccessibility={focused ? "auto" : "no-hide-descendants"}>
+            <TabCrossfadePane key={route.key} paneKey={route.key} transition={transition}
+              backgroundColor={colors.background}>
               {descriptors[route.key].render()}
-            </View>
+            </TabCrossfadePane>
           );
         })}
         {!options.hideDock && <BottomTabBar activeTab={activeTab} onTabPress={onTabPress} bottomInset={bottom} />}
@@ -94,4 +96,4 @@ export function MainTabNavigator() {
   );
 }
 
-const styles = StyleSheet.create({ root: { flex: 1 }, hidden: { opacity: 0 } });
+const styles = StyleSheet.create({ root: { flex: 1 } });

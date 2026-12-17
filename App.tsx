@@ -17,6 +17,7 @@ import { initFeedVideoDiskCache } from "./src/media/initVideoCache";
 import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { NavigationContainer } from "@react-navigation/native";
 import { rootLinking } from "./src/navigation/linking";
+import { usePostShareLinks } from "./src/navigation/usePostShareLinks";
 import { HeaderBackButton } from "./src/components/ui/HeaderBackButton";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { AppErrorBoundary } from "./src/components/AppErrorBoundary";
@@ -327,10 +328,6 @@ function StackNavigator({ initialRoute }: { initialRoute: RootAuthRoute }) {
 function AppNavigation() {
   const { status, initialRoute, sessionEpoch } = useAuth();
 
-  if (status === "loading") {
-    return <AuthSplash />;
-  }
-
   /**
    * Remount the ENTIRE NavigationContainer when the auth gate flips
    * (signed-out ↔ signed-in). Remounting only StackNavigator inside a sticky
@@ -341,9 +338,14 @@ function AppNavigation() {
     status === "signedOut"
       ? `auth:${sessionEpoch}`
       : `app:${sessionEpoch}:${initialRoute}`;
+  const onNavigationReady = usePostShareLinks(status === "home", navKey);
+
+  if (status === "loading") {
+    return <AuthSplash />;
+  }
 
   return (
-    <NavigationContainer key={navKey} ref={navigationRef} linking={rootLinking as any}>
+    <NavigationContainer key={navKey} ref={navigationRef} linking={rootLinking as any} onReady={onNavigationReady}>
       <StackNavigator initialRoute={initialRoute} />
       <PushNotificationBootstrap />
       <PlatformGateOverlay />

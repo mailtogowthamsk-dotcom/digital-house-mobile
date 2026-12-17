@@ -1,30 +1,34 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
   Pressable,
   TextInput,
   FlatList,
+  ScrollView,
+  Switch,
   ActivityIndicator,
   Platform,
   useWindowDimensions
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import * as Clipboard from "expo-clipboard";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing, radius } from "../../theme/spacing";
 import { textFieldCompact, textFieldMultiline } from "../../theme/textField";
 import { AvatarImage } from "../ui/AvatarImage";
 import { getImageUrl, getAuthErrorMessage } from "../../api/client";
 import { useShareTargets, type ShareTarget } from "../../hooks/useShareTargets";
-import { sharePostToConnections, repostPost, undoRepost } from "../../api/postShare.api";
+import { createPostShareLink, getPostSharePreference, sharePostToConnections, repostPost, undoRepost } from "../../api/postShare.api";
 import { downloadPostMedia } from "../../services/postMediaDownload";
 import { appAlert } from "../../utils/appAlert";
 import { openAppSettings } from "../../permissions";
 import { useModalKeyboardPad } from "../../hooks/useModalKeyboardPad";
 import { ModalKeyboardAvoiding } from "../ui/ModalKeyboardAvoiding";
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "../ui/AnimatedPopup";
 import { useAuth } from "../../context/AuthContext";
 
 export type PostSharePayload = {
@@ -89,7 +93,7 @@ function ActionRow({
 }) {
   const { colors, mode } = useTheme();
   return (
-    <Pressable
+    <PopupAction
       style={({ pressed }) => [
         styles.actionRow,
         {
@@ -110,7 +114,7 @@ function ActionRow({
         ) : null}
       </View>
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-    </Pressable>
+    </PopupAction>
   );
 }
 
@@ -124,6 +128,8 @@ function PostActionsBottomSheetInner({
 }: Props) {
   const { colors, mode } = useTheme();
   const { user: authUser } = useAuth();
+  const popup = useAnimatedPopup(visible, "bottom");
+  const { dismiss } = popup;
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const { keyboardOpen, keyboardHeight } = useModalKeyboardPad();
@@ -134,14 +140,38 @@ function PostActionsBottomSheetInner({
   const [sending, setSending] = useState(false);
   const [reposting, setReposting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [copyingPostId, setCopyingPostId] = useState<number | null>(null);
+  const [copiedPostId, setCopiedPostId] = useState<number | null>(null);
+  const [thumbnailPreference, setThumbnailPreference] = useState<{
+    postId: number;
+    enabled: boolean;
+    saved: boolean;
+  } | null>(null);
+  const copyRequest = useRef<AbortController | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const isOwnPost =
     authUser?.id != null &&
     post?.authorUserId != null &&
     Number(post.authorUserId) === Number(authUser.id);
+  const preferencePostId = popup.entered && isOwnPost && !post?.originalPostId ? post?.postId : undefined;
+  const activePreference = thumbnailPreference?.postId === preferencePostId ? thumbnailPreference : null;
 
-  const { targets, loading, error, reload } = useShareTargets(visible && panel === "connections");
+  useEffect(() => {
+    setThumbnailPreference(null);
+    if (preferencePostId === undefined) return;
+    const controller = new AbortController();
+    void getPostSharePreference(preferencePostId, controller.signal).then(({ eligible, enabled }) => {
+      if (!controller.signal.aborted && eligible) {
+        setThumbnailPreference({ postId: preferencePostId, enabled, saved: enabled });
+      }
+    }).catch(() => {
+      // Copy remains available and preserves the server setting if lookup fails.
+    });
+    return () => controller.abort();
+  }, [preferencePostId]);
+
+  const { targets, loading, error, reload } = useShareTargets(popup.entered && panel === "connections");
 
   const resetState = useCallback(() => {
     setPanel("menu");
@@ -151,13 +181,19 @@ function PostActionsBottomSheetInner({
     setSending(false);
     setReposting(false);
     setDownloading(false);
+    copyRequest.current?.abort();
+    copyRequest.current = null;
+    setCopyingPostId(null);
+    setCopiedPostId(null);
     setActionError(null);
   }, []);
 
   const handleClose = useCallback(() => {
-    resetState();
-    onClose();
-  }, [onClose, resetState]);
+    dismiss(() => {
+      resetState();
+      onClose();
+    });
+  }, [dismiss, onClose, resetState]);
 
   /**
    * appAlert renders its own Modal from the provider at the app root. iOS cannot
@@ -167,15 +203,19 @@ function PostActionsBottomSheetInner({
    */
   const closeThenAlert = useCallback(
     (...args: Parameters<typeof appAlert>) => {
-      handleClose();
-      setTimeout(() => appAlert(...args), 250);
+      dismiss(() => {
+        resetState();
+        onClose();
+        setTimeout(() => appAlert(...args), 250);
+      });
     },
-    [handleClose]
+    [dismiss, onClose, resetState]
   );
 
   useEffect(() => {
     if (!visible) resetState();
   }, [visible, resetState]);
+  useEffect(() => () => copyRequest.current?.abort(), [post?.postId]);
 
   // Drop anyone who left the list (access revoked mid-session) so Send can never
   // be retried against a recipient the server will reject.
@@ -336,6 +376,38 @@ function PostActionsBottomSheetInner({
     }
   }, [post, closeThenAlert]);
 
+  const handleCopyLink = useCallback(async () => {
+    if (!post || (copyRequest.current && !copyRequest.current.signal.aborted)) return;
+    const controller = new AbortController();
+    copyRequest.current = controller;
+    setCopyingPostId(post.postId);
+    setCopiedPostId(null);
+    setActionError(null);
+    try {
+      const externalThumbnail = activePreference && activePreference.enabled !== activePreference.saved
+        ? activePreference.enabled
+        : undefined;
+      const url = await createPostShareLink(post.postId, controller.signal, externalThumbnail);
+      if (controller.signal.aborted) return;
+      if (externalThumbnail !== undefined) {
+        setThumbnailPreference((previous) => previous?.postId === post.postId
+          ? { ...previous, saved: externalThumbnail }
+          : previous);
+      }
+      if (!(await Clipboard.setStringAsync(url))) throw new Error("Could not copy the link.");
+      if (!controller.signal.aborted) setCopiedPostId(post.postId);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setActionError(getAuthErrorMessage(error) || "Could not copy the post link. Please try again.");
+      }
+    } finally {
+      if (copyRequest.current === controller) {
+        copyRequest.current = null;
+        setCopyingPostId(null);
+      }
+    }
+  }, [post, activePreference]);
+
   const sheetStyle = useMemo(() => {
     const closedMax = panel === "connections" ? windowHeight * 0.88 : windowHeight * 0.52;
     const openMax = Math.max(280, windowHeight - keyboardHeight - insets.top - 8);
@@ -404,19 +476,18 @@ function PostActionsBottomSheetInner({
     [colors, mode, selected, toggleSelect]
   );
 
-  if (!post) return null;
+  if (!post) return <AnimatedPopup popup={popup} visible={false} />;
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
       visible={visible}
-      transparent
-      animationType="slide"
       statusBarTranslucent
       onRequestClose={handleClose}
     >
       <ModalKeyboardAvoiding style={styles.overlay}>
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} accessibilityLabel="Dismiss" />
-        <View style={sheetStyle}>
+        <Animated.View style={[sheetStyle, popup.surfaceStyle]}>
           <View style={styles.handleWrap}>
             <View
               style={[
@@ -451,12 +522,38 @@ function PostActionsBottomSheetInner({
           </View>
 
           {panel === "menu" ? (
-            <View style={styles.menuBody}>
+            <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuBody}>
               <ActionRow
                 icon="chatbubbles-outline"
                 label="Send to Chat"
                 subtitle="Share with anyone you can message"
                 onPress={() => showPanel("connections")}
+              />
+              {activePreference ? (
+                <View style={styles.actionRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.actionLabel, { color: colors.text }]}>Show post thumbnail in link preview</Text>
+                    <Text style={[styles.actionSub, { color: colors.textSecondary }]}>
+                      Anyone with the link can see it. Applied when you copy.
+                    </Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Show post thumbnail in link preview"
+                    value={activePreference.enabled}
+                    disabled={copyingPostId != null}
+                    onValueChange={(enabled) => {
+                      setThumbnailPreference({ ...activePreference, enabled });
+                      setCopiedPostId(null);
+                    }}
+                  />
+                </View>
+              ) : null}
+              <ActionRow
+                icon="link-outline"
+                label={copyingPostId === post.postId ? "Copying link…" : "Copy post link"}
+                subtitle={copiedPostId === post.postId ? "Link copied" : undefined}
+                onPress={() => void handleCopyLink()}
+                disabled={copyingPostId != null}
               />
               <ActionRow
                 icon="repeat-outline"
@@ -490,7 +587,7 @@ function PostActionsBottomSheetInner({
                 <ActivityIndicator style={{ marginTop: spacing.md }} color={colors.primary} />
               ) : null}
               {errorBanner}
-            </View>
+            </ScrollView>
           ) : (
             <>
               <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm }}>
@@ -557,8 +654,11 @@ function PostActionsBottomSheetInner({
                   <Pressable
                     style={[styles.findBtn, { backgroundColor: colors.primary }]}
                     onPress={() => {
-                      handleClose();
-                      onNavigateFindMembers?.();
+                      dismiss(() => {
+                        resetState();
+                        onClose();
+                        onNavigateFindMembers?.();
+                      });
                     }}
                   >
                     <Text style={styles.findBtnText}>Find Members</Text>
@@ -607,9 +707,9 @@ function PostActionsBottomSheetInner({
               ) : null}
             </>
           )}
-        </View>
+        </Animated.View>
       </ModalKeyboardAvoiding>
-    </Modal>
+    </AnimatedPopup>
   );
 }
 
@@ -618,7 +718,6 @@ export const PostActionsBottomSheet = memo(PostActionsBottomSheetInner);
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.45)",
     justifyContent: "flex-end"
   },
   sheet: {
@@ -646,6 +745,7 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   menuBody: { paddingVertical: spacing.sm },
+  menuScroll: { flexGrow: 0, flexShrink: 1 },
   actionRow: {
     flexDirection: "row",
     alignItems: "center",

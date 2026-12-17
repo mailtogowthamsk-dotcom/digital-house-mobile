@@ -13,6 +13,16 @@ const ttlCache = new Map<string, CacheEntry>();
 
 let cacheUserKey = "anon";
 
+export function invalidateCachedGetPrefix(prefix: string): void {
+  const keyPrefix = scoped(prefix);
+  for (const key of ttlCache.keys()) {
+    if (key.startsWith(keyPrefix)) ttlCache.delete(key);
+  }
+  for (const key of inflight.keys()) {
+    if (key.startsWith(keyPrefix)) inflight.delete(key);
+  }
+}
+
 function scoped(key: string): string {
   return `${cacheUserKey}::${key}`;
 }
@@ -100,6 +110,7 @@ export async function cachedGet<T>(
       logDev("CACHE_HIT", logicalKey);
       return hit.value as T;
     }
+    if (hit) ttlCache.delete(key);
     if (ttlMs > 0) logDev("CACHE_MISS", logicalKey);
   }
 
@@ -110,18 +121,24 @@ export async function cachedGet<T>(
   }
 
   logDev("NEW", logicalKey);
-  const promise = (async () => {
+  const promise = Promise.resolve().then(async () => {
     try {
       const value = await fetcher();
-      if (ttlMs > 0) {
+      if (ttlMs > 0 && inflight.get(key) === promise) {
+        if (ttlCache.size >= 100) {
+          const now = Date.now();
+          for (const [cacheKey, entry] of ttlCache) {
+            if (entry.expiresAt <= now) ttlCache.delete(cacheKey);
+          }
+        }
         ttlCache.set(key, { value, expiresAt: Date.now() + ttlMs });
       }
       return value;
     } finally {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
       logDev("COMPLETE", logicalKey);
     }
-  })();
+  });
 
   inflight.set(key, promise);
   return promise;

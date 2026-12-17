@@ -242,15 +242,15 @@ export function MemberPostsScreen() {
         />
       )}
 
-      {commentPost ? (
-        <CommentSheet
-          visible
-          postId={Number(commentPost.id)}
-          postTitle={commentPost.title}
-          onClose={() => setCommentPost(null)}
-          onCommentCountChange={(count) => updatePost(commentPost.id, { commentCount: count })}
-        />
-      ) : null}
+      <CommentSheet
+        visible={commentPost != null}
+        postId={Number(commentPost?.id ?? 0)}
+        postTitle={commentPost?.title ?? ""}
+        onClose={() => setCommentPost(null)}
+        onCommentCountChange={(count) => {
+          if (commentPost) updatePost(commentPost.id, { commentCount: count });
+        }}
+      />
 
       <LikesBottomSheet
         visible={likesPost != null}

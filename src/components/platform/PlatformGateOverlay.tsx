@@ -1,3 +1,4 @@
+import { PopupWindow } from "../ui/AnimatedPopup";
 import React, { useEffect, useRef } from "react";
 import {
   View,
@@ -5,7 +6,6 @@ import {
   StyleSheet,
   Pressable,
   Linking,
-  Modal,
   ScrollView,
   Platform,
   Image
@@ -95,7 +95,7 @@ export function PlatformGateOverlay() {
   return (
     <>
       {showSoftUpdate ? (
-        <Modal transparent animationType="fade" visible>
+        <PopupWindow animationType="fade" visible>
           <View style={styles.modalBackdrop}>
             <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
               <Text style={[styles.title, { color: colors.text, fontSize: 19 }]}>
@@ -122,11 +122,11 @@ export function PlatformGateOverlay() {
               </View>
             </View>
           </View>
-        </Modal>
+        </PopupWindow>
       ) : null}
 
       {showPopup && activePopup ? (
-        <Modal transparent animationType="fade" visible>
+        <PopupWindow animationType="fade" visible>
           <View style={styles.modalBackdrop}>
             <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
               <Text style={[styles.title, { color: colors.text, fontSize: 19 }]}>
@@ -143,7 +143,7 @@ export function PlatformGateOverlay() {
               </Pressable>
             </View>
           </View>
-        </Modal>
+        </PopupWindow>
       ) : null}
     </>
   );

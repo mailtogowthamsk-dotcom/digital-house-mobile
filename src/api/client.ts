@@ -136,8 +136,7 @@ api.interceptors.request.use(async (config) => {
   }
   try {
     const method = config.method ?? "get";
-    const url = `${config.baseURL ?? ""}${config.url ?? ""}`;
-    noteOutgoingRequest(method, url);
+    noteOutgoingRequest(method, api.getUri(config));
   } catch {
     /* metrics only */
   }
@@ -262,7 +261,13 @@ export function getAuthErrorMessage(err: unknown): string {
   const transportText = `${ax.code ?? ""} ${ax.message ?? ""}`.trim();
 
   if (__DEV__) {
+    const requestPath = ax.config?.url?.split(/[?#]/, 1)[0];
+    const route = requestPath?.startsWith("/") && !requestPath.startsWith("//")
+      ? requestPath.replace(/(\/post-links\/)[A-Za-z0-9_-]+$/, "$1:code")
+      : undefined;
     console.warn("[DigitalHouse] API error", {
+      method: ax.config?.method?.toUpperCase(),
+      route,
       code: ax.code,
       message: ax.message,
       status: ax.response?.status

@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState, useRef, memo } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef, memo } from "react";
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -8,7 +7,10 @@ import {
   TextInput,
   FlatList,
   ActivityIndicator,
+  Dimensions,
   Keyboard,
+  Platform,
+  type LayoutChangeEvent,
   useWindowDimensions
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,6 +30,10 @@ import { spacing, radius } from "../../theme/spacing";
 import { textFieldCompact } from "../../theme/textField";
 import { useKeyboardScreenHeight } from "../../hooks/useKeyboardHeight";
 import { AppKeyboardAvoidingView } from "../ui/AppKeyboardAvoidingView";
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "../ui/AnimatedPopup";
+
+const COMMENT_PAGE_SIZE = 20;
 
 type Props = {
   visible: boolean;
@@ -178,6 +184,9 @@ const CommentRow = memo(function CommentRow({
 
 export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCountChange }: Props) {
   const insets = useSafeAreaInsets();
+  const popup = useAnimatedPopup(visible, "bottom");
+  const { dismiss } = popup;
+  const close = useCallback(() => dismiss(onClose), [dismiss, onClose]);
   const { colors, mode } = useTheme();
   const inputRef = useRef<TextInput>(null);
   const onCountChangeRef = useRef(onCommentCountChange);
@@ -185,8 +194,10 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
 
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [initialLoading, setInitialLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<"first" | "more" | null>(null);
   const [sort, setSort] = useState<"newest" | "top">("newest");
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<CommentItem | null>(null);
@@ -196,29 +207,82 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const loadGenRef = useRef(0);
+  const nextPageRef = useRef<number | null>(null);
+  const loadingPageRef = useRef(false);
+  const scrolledRef = useRef(false);
   const showInitialSpinnerRef = useRef(true);
   const { height: windowHeight } = useWindowDimensions();
-  const keyboardOpen = useKeyboardScreenHeight() > 0;
+  const keyboardHeight = useKeyboardScreenHeight({ androidHideDelay: 0 });
+  const keyboardOpen = keyboardHeight > 0;
+  const [viewport, setViewport] = useState({ height: 0, keyboardHeight: 0, smallestHeight: 0 });
+  useLayoutEffect(() => {
+    setViewport((previous) => previous.keyboardHeight === keyboardHeight
+      ? previous
+      : { ...previous, keyboardHeight, smallestHeight: previous.height });
+  }, [keyboardHeight]);
+  const onModalLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    const { height } = nativeEvent.layout;
+    setViewport((previous) => {
+      const smallestHeight = keyboardHeight > 0 && previous.keyboardHeight === keyboardHeight
+        ? Math.min(previous.smallestHeight || height, height)
+        : height;
+      if (previous.height === height && previous.keyboardHeight === keyboardHeight &&
+          previous.smallestHeight === smallestHeight) return previous;
+      return { height, keyboardHeight, smallestHeight };
+    });
+  }, [keyboardHeight]);
+  // This translucent Android dialog starts at the top of the screen. Its
+  // viewport can resize independently of the underlying activity window.
+  const screenHeight = Dimensions.get("screen").height;
+  const keyboardTop = screenHeight - keyboardHeight;
+  // Android may expand the dialog before delivering keyboardDidHide. Do not
+  // add padding back as that native resize is being undone.
+  const keyboardViewportHeight = viewport.keyboardHeight === keyboardHeight
+    ? viewport.smallestHeight
+    : viewport.height;
+  const modalOverlap = Platform.OS === "android" && keyboardOpen
+    ? Math.max(0, keyboardViewportHeight - keyboardTop)
+    : 0;
 
   const fetchComments = useCallback(
-    async (sortMode: "newest" | "top", options?: { silent?: boolean }) => {
+    async (sortMode: "newest" | "top", options?: { silent?: boolean; more?: boolean }) => {
+      const more = options?.more === true;
+      const page = more ? nextPageRef.current : 1;
+      if (page == null || (more && loadingPageRef.current)) return;
       const gen = ++loadGenRef.current;
-      if (!options?.silent) {
+      loadingPageRef.current = true;
+      setLoadError(null);
+      if (more) {
+        setLoadingMore(true);
+      } else if (!options?.silent) {
         if (showInitialSpinnerRef.current) setInitialLoading(true);
         setRefreshing(true);
       }
       try {
-        const res = await getComments(postId, 1, 50, sortMode);
+        const res = await getComments(postId, page, COMMENT_PAGE_SIZE, sortMode);
         if (gen !== loadGenRef.current) return;
-        setComments(res.items);
-        setTotal(res.total);
+        nextPageRef.current = res.items.length > 0 && res.page * res.limit < res.total
+          ? res.page + 1
+          : null;
+        if (more) {
+          setComments((previous) => {
+            const seen = new Set(previous.map((comment) => comment.id));
+            return [...previous, ...res.items.filter((comment) => !seen.has(comment.id))];
+          });
+        } else {
+          setComments(res.items);
+          setTotal(res.total);
+        }
         showInitialSpinnerRef.current = false;
       } catch {
-        if (gen === loadGenRef.current) setComments([]);
+        if (gen !== loadGenRef.current) return;
+        setLoadError(more ? "more" : "first");
       } finally {
         if (gen === loadGenRef.current) {
+          loadingPageRef.current = false;
           setInitialLoading(false);
           setRefreshing(false);
+          setLoadingMore(false);
         }
       }
     },
@@ -226,6 +290,11 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
   );
 
   useEffect(() => {
+    nextPageRef.current = null;
+    scrolledRef.current = false;
+    loadingPageRef.current = false;
+    setLoadingMore(false);
+    setLoadError(null);
     if (!visible) {
       loadGenRef.current += 1;
       showInitialSpinnerRef.current = true;
@@ -234,7 +303,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
       setReplyTo(null);
       setEditing(null);
       setText("");
-      setInitialLoading(false);
+      setInitialLoading(true);
       setRefreshing(false);
       setPendingDelete(null);
       setDeleting(false);
@@ -242,12 +311,20 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
       return;
     }
 
+    if (!popup.entered) return;
     trackFeedAction("comment_sheet_open", postId);
     void fetchComments(sort);
-  }, [visible, postId, sort, fetchComments]);
+    return () => { loadGenRef.current += 1; };
+  }, [visible, popup.entered, postId, sort, fetchComments]);
+
+  const onEndReached = useCallback(() => {
+    if (!scrolledRef.current || loadingPageRef.current || nextPageRef.current == null || loadError) return;
+    scrolledRef.current = false;
+    void fetchComments(sort, { more: true });
+  }, [fetchComments, loadError, sort]);
 
   useEffect(() => {
-    if (!visible || initialLoading) return;
+    if (!visible || initialLoading || showInitialSpinnerRef.current) return;
     onCountChangeRef.current?.(total);
   }, [visible, total, initialLoading]);
 
@@ -346,16 +423,15 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
     [handleReply, handleEdit, handleDelete]
   );
 
-  const sheetHeight = Math.min(windowHeight * 0.78, 620);
+  // Keep the target height stable. The dock already constrains it to the
+  // available space via flexShrink while the keyboard is on screen.
+  const sheetHeight = Math.min((Platform.OS === "android" ? screenHeight : windowHeight) * 0.78, 620);
   const composerBottomPad = keyboardOpen ? 0 : Math.max(insets.bottom, spacing.md);
 
   const s = useMemo(
     () =>
       StyleSheet.create({
-        overlay: {
-          flex: 1,
-          backgroundColor: "rgba(0,0,0,0.5)"
-        },
+        overlay: { flex: 1 },
         dock: { flex: 1, justifyContent: "flex-end" },
         sheet: {
           flexShrink: 1,
@@ -383,7 +459,6 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           paddingHorizontal: spacing.lg,
           paddingBottom: spacing.md
         },
-        compactHeader: { paddingBottom: spacing.xs },
         headerText: { flex: 1, marginRight: spacing.md },
         title: { fontSize: 17, fontWeight: "700", color: colors.text },
         subtitle: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
@@ -402,7 +477,6 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           paddingHorizontal: spacing.lg,
           paddingBottom: spacing.md
         },
-        compactSortRow: { paddingBottom: spacing.sm },
         sortChip: {
           paddingHorizontal: spacing.md,
           paddingVertical: 7,
@@ -448,7 +522,6 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           paddingTop: spacing.sm,
           paddingHorizontal: spacing.lg
         },
-        compactComposer: { paddingTop: spacing.xs, paddingHorizontal: spacing.md },
         contextBanner: {
           flexDirection: "row",
           alignItems: "center",
@@ -475,8 +548,6 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
           color: colors.text,
           backgroundColor: colors.surface
         },
-        compactInput: { minHeight: 44, maxHeight: 88, paddingHorizontal: spacing.md },
-        compactInputActive: { borderColor: colors.primary },
         sendBtn: {
           width: 44,
           height: 44,
@@ -557,21 +628,23 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
   const keyComment = useCallback((c: { id: number | string }) => String(c.id), []);
 
   const listEmpty = useMemo(
-    () =>
-      initialLoading ? (
+    () => {
+      if (!popup.entered) return null;
+      return initialLoading ? (
         <ActivityIndicator style={{ marginVertical: spacing.xxxl }} color={colors.primary} />
       ) : (
-        <View style={{ alignItems: "center", paddingVertical: keyboardOpen ? spacing.sm : spacing.xxxl }}>
-          <Ionicons name="chatbubble-outline" size={keyboardOpen ? 26 : 40} color={colors.textSecondary} style={{ opacity: 0.5 }} />
-          <Text style={[s.listEmpty, { paddingTop: keyboardOpen ? spacing.xs : spacing.md, paddingBottom: 0 }]}>
+        <View style={{ alignItems: "center", paddingVertical: spacing.sm }}>
+          <Ionicons name="chatbubble-outline" size={32} color={colors.textSecondary} style={{ opacity: 0.5 }} />
+          <Text style={[s.listEmpty, { paddingTop: spacing.xs, paddingBottom: 0 }]}>
             No comments yet
           </Text>
-          <Text style={[s.listEmpty, { paddingTop: 4, paddingBottom: keyboardOpen ? 0 : spacing.xxxl, fontSize: 12 }]}>
+          <Text style={[s.listEmpty, { paddingTop: 4, paddingBottom: spacing.sm, fontSize: 12 }]}>
             Be the first to share your thoughts
           </Text>
         </View>
-      ),
-    [initialLoading, keyboardOpen, colors.primary, colors.textSecondary, s.listEmpty]
+      );
+    },
+    [popup.entered, initialLoading, colors.primary, colors.textSecondary, s.listEmpty]
   );
 
   const canSend = !!text.trim() && !submitting;
@@ -582,27 +655,29 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
       cancelDelete();
       return;
     }
-    onClose();
-  }, [pendingDelete, cancelDelete, onClose]);
+    close();
+  }, [pendingDelete, cancelDelete, close]);
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
       visible={visible}
-      animationType="slide"
-      transparent
       onRequestClose={handleRequestClose}
       statusBarTranslucent
     >
-      {/* Android's native Modal already resizes for the keyboard. */}
       <AppKeyboardAvoidingView style={s.overlay} androidPad={false}>
-        <View style={[s.dock, { paddingTop: insets.top }]} pointerEvents="box-none">
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close comments" />
-          <View style={[s.sheet, { height: sheetHeight }]}>
+        <View
+          style={[s.dock, { paddingTop: insets.top, paddingBottom: modalOverlap }]}
+          onLayout={Platform.OS === "android" ? onModalLayout : undefined}
+          pointerEvents="box-none"
+        >
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close comments" />
+          <Animated.View style={[s.sheet, { height: sheetHeight }, popup.surfaceStyle]}>
             <View style={s.handleWrap}>
               <View style={s.handle} />
             </View>
 
-            <View style={[s.header, keyboardOpen && s.compactHeader]}>
+            <View style={s.header}>
               <View style={s.headerText}>
                 <Text style={s.title}>Comments</Text>
                 <Text style={s.subtitle} numberOfLines={1}>
@@ -611,7 +686,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               </View>
               <Pressable
                 style={({ pressed }) => [s.closeBtn, pressed && { opacity: 0.7 }]}
-                onPress={onClose}
+                onPress={close}
                 hitSlop={8}
                 accessibilityLabel="Close"
               >
@@ -619,7 +694,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               </Pressable>
             </View>
 
-            <View style={[s.sortRow, keyboardOpen && s.compactSortRow]}>
+            <View style={s.sortRow}>
               {(["newest", "top"] as const).map((mode) => (
                 <Pressable
                   key={mode}
@@ -647,7 +722,17 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 ListEmptyComponent={listEmpty}
-                removeClippedSubviews
+                onScrollBeginDrag={() => { scrolledRef.current = true; }}
+                onEndReached={onEndReached}
+                onEndReachedThreshold={0.35}
+                ListFooterComponent={loadingMore ? (
+                  <ActivityIndicator style={{ marginVertical: spacing.md }} color={colors.primary} />
+                ) : loadError ? (
+                  <Pressable onPress={() => void fetchComments(sort, { more: loadError === "more" })}>
+                    <Text style={s.listEmpty}>Could not load comments. Tap to retry.</Text>
+                  </Pressable>
+                ) : null}
+                removeClippedSubviews={false}
                 maxToRenderPerBatch={10}
                 windowSize={8}
                 updateCellsBatchingPeriod={50}
@@ -660,7 +745,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               ) : null}
             </View>
 
-            <View style={[s.composer, keyboardOpen && s.compactComposer, { paddingBottom: composerBottomPad }]}>
+            <View style={[s.composer, { paddingBottom: composerBottomPad }]}>
               {actionError ? (
                 <Pressable style={s.errorBanner} onPress={() => setActionError(null)}>
                   <Ionicons name="alert-circle-outline" size={18} color={colors.error} />
@@ -696,7 +781,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
               <View style={s.inputRow}>
                 <TextInput
                   ref={inputRef}
-                  style={[s.input, keyboardOpen && s.compactInput, keyboardOpen && !pendingDelete && s.compactInputActive]}
+                  style={s.input}
                   placeholder={
                     editing ? "Edit your comment…" : replyTo ? "Write a reply…" : "Add a comment…"
                   }
@@ -706,7 +791,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
                   multiline
                   blurOnSubmit={false}
                 />
-                <Pressable
+                <PopupAction
                   style={[
                     s.sendBtn,
                     canSend && s.sendBtnActive,
@@ -727,7 +812,7 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
                       color={canSend ? colors.white : colors.textSecondary}
                     />
                   )}
-                </Pressable>
+                </PopupAction>
               </View>
             </View>
 
@@ -770,9 +855,9 @@ export function CommentSheet({ visible, postId, postTitle, onClose, onCommentCou
                 </Pressable>
               </Pressable>
             ) : null}
-          </View>
+          </Animated.View>
         </View>
       </AppKeyboardAvoidingView>
-    </Modal>
+    </AnimatedPopup>
   );
 }

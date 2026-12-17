@@ -3,13 +3,14 @@ import {
   View,
   Text,
   StyleSheet,
-  Modal,
   Pressable
 } from "react-native";
 import { useTheme } from "../../theme/ThemeContext";
 import { typography } from "../../theme/typography";
 import { spacing, radius } from "../../theme/spacing";
 import { elevatedShadow } from "../../theme/shadows";
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "./AnimatedPopup";
 
 export type ConfirmDialogVariant = "default" | "destructive";
 
@@ -35,6 +36,8 @@ export function ConfirmDialog({
   variant = "default"
 }: ConfirmDialogProps) {
   const { colors, mode } = useTheme();
+  const popup = useAnimatedPopup(visible);
+  const cancel = () => popup.dismiss(onCancel);
   const isDestructive = variant === "destructive";
 
   const s = useMemo(
@@ -44,7 +47,6 @@ export function ConfirmDialog({
           flex: 1,
           justifyContent: "center",
           alignItems: "center",
-          backgroundColor: colors.overlay
         },
         centered: { width: "100%", alignItems: "center", paddingHorizontal: spacing.xl },
         card: {
@@ -92,27 +94,27 @@ export function ConfirmDialog({
   );
 
   return (
-    <Modal
+    <AnimatedPopup
+      popup={popup}
+      backdropColor={colors.overlay}
       visible={visible}
-      transparent
-      animationType="fade"
       statusBarTranslucent
-      onRequestClose={onCancel}
+      onRequestClose={cancel}
     >
-      <Pressable style={s.backdrop} onPress={onCancel}>
+      <Pressable style={s.backdrop} onPress={cancel}>
         <Pressable style={s.centered} onPress={(e) => e.stopPropagation()}>
-          <View style={s.card}>
+          <Animated.View style={[s.card, popup.surfaceStyle]}>
             <Text style={s.title}>{title}</Text>
             <Text style={s.message}>{message}</Text>
             <View style={s.actions}>
-              <Pressable
+              <PopupAction
                 style={({ pressed }) => [s.btn, s.btnCancel, pressed && s.pressed]}
-                onPress={onCancel}
+                onPress={cancel}
                 accessibilityRole="button"
               >
                 <Text style={s.btnCancelText}>{cancelLabel}</Text>
-              </Pressable>
-              <Pressable
+              </PopupAction>
+              <PopupAction
                 style={({ pressed }) => [
                   s.btn,
                   isDestructive ? s.btnDestructive : s.btnConfirm,
@@ -122,11 +124,11 @@ export function ConfirmDialog({
                 accessibilityRole="button"
               >
                 <Text style={s.btnConfirmText}>{confirmLabel}</Text>
-              </Pressable>
+              </PopupAction>
             </View>
-          </View>
+          </Animated.View>
         </Pressable>
       </Pressable>
-    </Modal>
+    </AnimatedPopup>
   );
 }

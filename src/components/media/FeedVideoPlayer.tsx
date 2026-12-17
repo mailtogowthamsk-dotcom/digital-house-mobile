@@ -805,6 +805,9 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
   ) {
     const { colors } = useTheme();
     const togglePlayRef = useRef<(() => void) | null>(null);
+    const [webViewFailedUri, setWebViewFailedUri] = useState<string | null>(null);
+    const videoKey = stableBootKey(uri);
+    const useAndroidNativeFallback = Platform.OS === "android" && webViewFailedUri === videoKey;
     /** True while a native player is mounted — never swap remote→file mid-play. */
     const nativeMountedRef = useRef(false);
     // Prefer path-keyed file:// when already on disk; else sticky remote for first play.
@@ -904,7 +907,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
       );
     }
 
-    if (Platform.OS === "android") {
+    if (Platform.OS === "android" && !useAndroidNativeFallback) {
       const remote = stickySignedMediaUrl(uri) ?? uri;
       return (
         <AndroidFeedVideo
@@ -919,6 +922,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
           style={style}
           onTogglePlayRef={togglePlayRef}
           onDoubleTapLike={onDoubleTapLike}
+          onPlaybackError={() => setWebViewFailedUri(videoKey)}
           onLocalCacheFailed={() => {
             void invalidateCachedVideoUri(remote);
             setBootUri(remote);
@@ -930,7 +934,7 @@ const FeedVideoPlayerInner = React.forwardRef<FeedVideoPlayerHandle, FeedVideoPl
     return (
       <ActiveFeedVideoPlayer
         key={stableBootKey(uri)}
-        uri={bootUri}
+        uri={useAndroidNativeFallback ? (stickySignedMediaUrl(uri) ?? uri) : bootUri}
         thumbnailUrl={thumbnailUrl}
         height={height}
         isActive={isActive}

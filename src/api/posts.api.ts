@@ -1,4 +1,7 @@
 import { api } from "./client";
+import { cachedGet, invalidateCachedGetPrefix } from "./requestCache";
+
+const commentCachePrefix = (postId: number) => `post-comments:${postId}:`;
 
 export type PostAuthor = {
   id: number;
@@ -295,6 +298,7 @@ export async function addComment(
     parent_id: parentId ?? undefined
   });
   if (!data.ok) throw new Error("Failed to add comment");
+  invalidateCachedGetPrefix(commentCachePrefix(postId));
   return data as CommentItem;
 }
 
@@ -304,16 +308,19 @@ export async function getComments(
   limit: number,
   sort: "newest" | "top" = "newest"
 ): Promise<CommentsResponse> {
-  const { data } = await api.get<{ ok: boolean } & CommentsResponse>(`/posts/${postId}/comments`, {
-    params: { page, limit, sort }
-  });
-  if (!data.ok) throw new Error("Failed to load comments");
-  return {
-    items: data.items ?? [],
-    page: data.page ?? page,
-    limit: data.limit ?? limit,
-    total: data.total ?? 0
-  };
+  const key = `${commentCachePrefix(postId)}${sort}:${page}:${limit}`;
+  return cachedGet(key, async () => {
+    const { data } = await api.get<{ ok: boolean } & CommentsResponse>(`/posts/${postId}/comments`, {
+      params: { page, limit, sort }
+    });
+    if (!data.ok) throw new Error("Failed to load comments");
+    return {
+      items: data.items ?? [],
+      page: data.page ?? page,
+      limit: data.limit ?? limit,
+      total: data.total ?? 0
+    };
+  }, { ttlMs: 1000 });
 }
 
 export async function updateComment(
@@ -326,12 +333,14 @@ export async function updateComment(
     { body }
   );
   if (!data.ok) throw new Error("Failed to update comment");
+  invalidateCachedGetPrefix(commentCachePrefix(postId));
   return data as CommentItem;
 }
 
 export async function deleteComment(postId: number, commentId: number): Promise<void> {
   const { data } = await api.delete<{ ok: boolean }>(`/posts/${postId}/comments/${commentId}`);
   if (!data.ok) throw new Error("Failed to delete comment");
+  invalidateCachedGetPrefix(commentCachePrefix(postId));
 }
 
 export async function reportPost(postId: number, reason: string): Promise<{ id: number }> {

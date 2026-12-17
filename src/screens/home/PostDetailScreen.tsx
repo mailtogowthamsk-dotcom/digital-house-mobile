@@ -1,3 +1,5 @@
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, useAnimatedPopup } from "../../components/ui/AnimatedPopup";
 import { openMainTab } from "../../navigation/mainTabs";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
@@ -9,7 +11,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   Linking,
-  Modal,
   TextInput,
   type NativeScrollEvent,
   type NativeSyntheticEvent
@@ -117,11 +118,13 @@ export function PostDetailScreen() {
   const [updatingJob, setUpdatingJob] = useState(false);
   const [interestBusy, setInterestBusy] = useState(false);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
+  const applyPopup = useAnimatedPopup(applyModalOpen);
   const [applyMobile, setApplyMobile] = useState("");
   const [applyMessage, setApplyMessage] = useState("");
   const [applyMobileError, setApplyMobileError] = useState<string | null>(null);
   const [helpBusy, setHelpBusy] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
+  const resolvePopup = useAnimatedPopup(resolveModalOpen);
   const [resolveSelectedIds, setResolveSelectedIds] = useState<number[]>([]);
   const [resolveAppreciation, setResolveAppreciation] = useState("");
   const [helpHelpers, setHelpHelpers] = useState<HelpHelper[]>([]);
@@ -2061,22 +2064,21 @@ export function PostDetailScreen() {
         onNavigateFindMembers={() => navigation.navigate("SearchMembers")}
       />
 
-      <Modal
+      <AnimatedPopup
+        popup={applyPopup}
         visible={applyModalOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => !interestBusy && setApplyModalOpen(false)}
+        onRequestClose={() => { if (!interestBusy) applyPopup.dismiss(() => setApplyModalOpen(false)); }}
         statusBarTranslucent
       >
-        <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" }}>
+        <View style={{ flex: 1, justifyContent: "flex-end" }}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => !interestBusy && setApplyModalOpen(false)}
+            onPress={() => { if (!interestBusy) applyPopup.dismiss(() => setApplyModalOpen(false)); }}
             accessibilityLabel="Dismiss apply form"
           />
           <ModalKeyboardAvoiding>
-            <View
-              style={{
+            <Animated.View
+              style={[{
                 backgroundColor: colors.surface,
                 borderTopLeftRadius: radius.lg,
                 borderTopRightRadius: radius.lg,
@@ -2084,7 +2086,7 @@ export function PostDetailScreen() {
                 paddingHorizontal: spacing.lg,
                 paddingBottom: spacing.xl,
                 maxHeight: "88%"
-              }}
+              }, applyPopup.surfaceStyle]}
             >
               <ScrollView
                 keyboardShouldPersistTaps="handled"
@@ -2188,32 +2190,31 @@ export function PostDetailScreen() {
                 <PrimaryButton
                   title="Cancel"
                   style={s.listingOwnerButton}
-                  onPress={() => setApplyModalOpen(false)}
+                  onPress={() => applyPopup.dismiss(() => setApplyModalOpen(false))}
                   variant="secondary"
                   disabled={interestBusy}
                 />
               </ScrollView>
-            </View>
+            </Animated.View>
           </ModalKeyboardAvoiding>
         </View>
-      </Modal>
+      </AnimatedPopup>
 
-      <Modal
+      <AnimatedPopup
+        popup={resolvePopup}
         visible={resolveModalOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => !helpBusy && setResolveModalOpen(false)}
+        onRequestClose={() => { if (!helpBusy) resolvePopup.dismiss(() => setResolveModalOpen(false)); }}
         statusBarTranslucent
       >
-        <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" }}>
+        <View style={{ flex: 1, justifyContent: "flex-end" }}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => !helpBusy && setResolveModalOpen(false)}
+            onPress={() => { if (!helpBusy) resolvePopup.dismiss(() => setResolveModalOpen(false)); }}
             accessibilityLabel="Dismiss resolve form"
           />
           <ModalKeyboardAvoiding>
-            <View
-              style={{
+            <Animated.View
+              style={[{
                 backgroundColor: colors.surface,
                 borderTopLeftRadius: radius.lg,
                 borderTopRightRadius: radius.lg,
@@ -2221,7 +2222,7 @@ export function PostDetailScreen() {
                 paddingHorizontal: spacing.lg,
                 paddingBottom: spacing.xl,
                 maxHeight: "88%"
-              }}
+              }, resolvePopup.surfaceStyle]}
             >
               <ScrollView
                 keyboardShouldPersistTaps="handled"
@@ -2357,15 +2358,15 @@ export function PostDetailScreen() {
                 />
                 <PrimaryButton
                   title="Cancel"
-                  onPress={() => setResolveModalOpen(false)}
+                  onPress={() => resolvePopup.dismiss(() => setResolveModalOpen(false))}
                   variant="secondary"
                   disabled={helpBusy}
                 />
               </ScrollView>
-            </View>
+            </Animated.View>
           </ModalKeyboardAvoiding>
         </View>
-      </Modal>
+      </AnimatedPopup>
     </>
   );
 }

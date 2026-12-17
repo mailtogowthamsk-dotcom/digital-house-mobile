@@ -1,10 +1,11 @@
+import Animated from "react-native-reanimated";
+import { AnimatedPopup, PopupAction, useAnimatedPopup } from "./AnimatedPopup";
 import React, { useMemo, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
-  Modal,
   FlatList,
   TextInput,
   useWindowDimensions
@@ -44,6 +45,7 @@ export function SearchMultiSelect({
 }: Props) {
   const { colors, mode } = useTheme();
   const [open, setOpen] = useState(false);
+  const popup = useAnimatedPopup(open);
   const [query, setQuery] = useState("");
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -73,10 +75,10 @@ export function SearchMultiSelect({
     : Math.min(Math.round(windowHeight * 0.72), 640);
   const sheetBottomPad = keyboardOpen ? spacing.sm : Math.max(insets.bottom, 16);
 
-  const close = () => {
+  const close = () => popup.dismiss(() => {
     setOpen(false);
     setQuery("");
-  };
+  });
 
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
@@ -139,19 +141,20 @@ export function SearchMultiSelect({
         </View>
       ) : null}
 
-      <Modal
+      <AnimatedPopup
+        popup={popup}
+        backdropColor={colors.overlay}
         visible={open}
-        transparent
-        animationType="fade"
         onRequestClose={close}
         statusBarTranslucent
       >
-        <View style={[s.overlay, { backgroundColor: colors.overlay }]}>
+        <View style={s.overlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss" />
           <ModalKeyboardAvoiding>
-            <Pressable
+            <Animated.View
               style={[
                 s.sheet,
+                popup.surfaceStyle,
                 {
                   height: sheetHeight,
                   paddingBottom: sheetBottomPad,
@@ -159,7 +162,6 @@ export function SearchMultiSelect({
                   borderColor: colors.border
                 }
               ]}
-              onPress={(e) => e.stopPropagation()}
             >
               <View style={s.handleWrap}>
                 <View style={[s.handle, { backgroundColor: colors.textMuted }]} />
@@ -176,7 +178,7 @@ export function SearchMultiSelect({
                       : `${selected.length} selected`}
                   </Text>
                 </View>
-                <Pressable
+                <PopupAction
                   onPress={close}
                   hitSlop={12}
                   accessibilityLabel="Done"
@@ -186,7 +188,7 @@ export function SearchMultiSelect({
                   ]}
                 >
                   <Text style={[s.doneText, { color: colors.primary }]}>Done</Text>
-                </Pressable>
+                </PopupAction>
               </View>
 
               <View
@@ -269,10 +271,10 @@ export function SearchMultiSelect({
                   );
                 }}
               />
-            </Pressable>
+            </Animated.View>
           </ModalKeyboardAvoiding>
         </View>
-      </Modal>
+      </AnimatedPopup>
     </View>
   );
 }
